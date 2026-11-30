@@ -883,6 +883,31 @@ def profile_default(cfg, op, name, dry=False, apply=True, out=print):
 
 
 
+# --------------------------------------------------------------------- prune
+def prune(cfg, dry=False, force=False, out=print):
+    """Forget folders that no longer exist: projects.json entries (recorded, so
+    `ntk undo` restores them), then each tool's stale state entries (backed up
+    before removal; those are outside ntk's undo). -> rc."""
+    d = load_projects(cfg)
+    gone = [r for r in d["projects"] if r != "." and not os.path.isdir(abs_of(cfg, r))]
+    for r in gone:
+        out("%s projects.json entry %s" % ("would remove" if dry else "removing", r))
+        if not dry:
+            del d["projects"][r]
+            log_change(cfg, r, "project", "gone", "removed")
+    if gone and not dry:
+        save_projects(cfg, d)
+    state = A().load_state()
+    tool_stale = A().stale_entries(state, cfg.root)
+    if not gone and not tool_stale:
+        out("nothing stale")
+        return 0
+    rc = A().prune_stale(cfg, state, cfg.root, dry, force, out)
+    if tool_stale and not dry:
+        out("`ntk undo` restores projects.json entries only; to restore a tool's entry, use the backup named above")
+    return rc
+
+
 # --------------------------------------------------------------------- check
 def check_path(path, hook=False):
     cfg = load_config()

@@ -21,6 +21,7 @@ Run ntk according to the arguments.
   - `profile <name> deny|undeny plugin|connector <id>` and `profile-default add|remove <name>` (both support `--dry-run`)
   - `inbox` (new and gone plugins/connectors), `capability adopt <id> --profiles a,b [--dry-run]`, `capability ignore <id>`, `capability retire <id> [--dry-run]`, `capability list [--status S]`
   - `inline <path> plugin|connector <id> on|off|clear` (inline exceptions are flagged; prefer a profile)
+  - `prune` (forget folders that no longer exist, in projects.json and each tool's state; run `--dry-run` first and ask; `--force` also prunes Antigravity while it is open, so only pass it if the user says to)
 
 Never edit the user's Claude config files by hand; the script takes backups and writes them atomically.
 

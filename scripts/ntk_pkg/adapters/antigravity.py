@@ -29,7 +29,7 @@ import glob
 import json
 import os
 import re
-
+import shutil
 import subprocess
 from urllib.parse import unquote
 
@@ -346,6 +346,63 @@ def _backup(cfg, path, ctx):
     done.add(path)
 
 
+def app_running():
+    """True when the Antigravity app appears to be open, None when that can't be
+    told (no pgrep), False otherwise."""
+    pats = [["pgrep", "-f", r"Antigravity[^/]*\.app/Contents/MacOS/"], ["pgrep", "-xi", "antigravity"]]
+    try:
+        return any(subprocess.run(c, capture_output=True, timeout=10).returncode == 0 for c in pats)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def stale_projects(state, root):
+    """Antigravity projects whose folders are all under root and all gone."""
+    r = os.path.realpath(root)
+    return [p for p in (state or {}).get("projects", [])
+            if p["folders"] and all((f == r or f.startswith(r + os.sep)) and not os.path.exists(f)
+                                    for f in p["folders"])]
+
+
+def prune_stale(cfg, state, root, dry, force, out):
+    """Move stale project files into data_dir/backups/antigravity (restore by moving
+    one back) and forget ntk's rules for them. Skipped while the app is open, since
+    it keeps projects in memory, unless force. -> rc."""
+    stale = stale_projects(state, root)
+    if not stale:
+        return 0
+    if not dry and not force:
+        running = app_running()
+        if running is not False:
+            out("Antigravity: %d stale project(s) left alone because the app %s; quit it and "
+                "run `ntk prune` again, or pass --force" % (len(stale), "is open" if running else "may be open"))
+            return 0
+    bdir = os.path.join(cfg.data_dir, "backups", NAME)
+    owned = load_owned(cfg.data_dir)
+    rc = 0
+    for p in stale:
+        what = "Antigravity project %s (%s)" % (p["name"], ", ".join(p["folders"]))
+        if dry:
+            out("would remove %s" % what)
+            continue
+        os.makedirs(bdir, exist_ok=True)
+        dst = os.path.join(bdir, "%s.pruned-%s" % (os.path.basename(p["file"]),
+                                                   datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")))
+        try:
+            shutil.move(p["file"], dst)
+            os.chmod(dst, 0o600)
+        except OSError as e:
+            out("could not remove %s: %s" % (what, e))
+            rc = 1
+            continue
+        owned.pop(p["id"], None)
+        log_change(cfg, p["name"], "antigravity project", "stale", "removed")
+        out("removed %s; moved to %s" % (what, dst))
+    if not dry:
+        save_owned(cfg.data_dir, owned)
+    return rc
+
+
 def _edit_project(cfg, path, ap, want, owned, ctx, out):
     """Make this folder's rules in one project file match `want` (a set of rules).
     -> (ok, final deny list or None). Mutates `owned` (that project's {folder: rules})."""
@@ -506,13 +563,11 @@ class AntigravityAdapter(Adapter):
         return "Antigravity: no Antigravity project has this folder, so its MCP servers aren't managed here"
 
     def stale_entries(self, state, root):
-        r = os.path.realpath(root)
-        out = []
-        for p in (state or {}).get("projects", []):
-            fs = p["folders"]
-            if fs and all((f == r or f.startswith(r + os.sep)) and not os.path.exists(f) for f in fs):
-                out += ["%s (Antigravity project %s)" % (f, p["name"]) for f in fs]
-        return out
+        return ["%s (Antigravity project %s)" % (f, p["name"])
+                for p in stale_projects(state, root) for f in p["folders"]]
+
+    def prune_stale(self, cfg, state, root, dry, force, out):
+        return prune_stale(cfg, state, root, dry, force, out)
 
     def list_plugins(self, path):
         return fetch_plugin_list(path)

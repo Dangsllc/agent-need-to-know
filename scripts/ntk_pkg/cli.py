@@ -7,7 +7,7 @@ import sys
 from . import adapters, history, model
 from .config import config_path, load_config
 from .engine import (L, account_wide_decide, set_account_wide_policy, undo_change, apply_all, check_path, do_apply, do_attach, do_inline, profile_default,
-                     profile_delete, profile_edit, profile_new, render_table, scan, snapshot)
+                     profile_delete, profile_edit, profile_new, prune, render_table, scan, snapshot)
 from .lifecycle import (capability_adopt, capability_ignore, capability_retire, list_caps,
                         show_inbox)
 from .model import SchemaTooNew
@@ -36,6 +36,9 @@ def build_parser():
     a.add_argument("relpath", nargs="?")
     a.add_argument("--all", action="store_true")
     a.add_argument("--dry-run", action="store_true")
+    pr = sub.add_parser("prune", help="forget folders that no longer exist (projects.json and each tool's state)")
+    pr.add_argument("--dry-run", action="store_true")
+    pr.add_argument("--force", action="store_true", help="also prune a tool's state while its app is open")
     for nm in ("attach", "detach"):
         t = sub.add_parser(nm)
         t.add_argument("relpath")
@@ -231,6 +234,8 @@ def _run(ap, args, cfg):
         if not args.relpath:
             ap.error("apply needs a path or --all")
         return do_apply(cfg, args.relpath, dry=args.dry_run)
+    if args.cmd == "prune":
+        return prune(cfg, dry=args.dry_run, force=args.force)
     if args.cmd in ("attach", "detach"):
         return do_attach(cfg, args.relpath, args.profile, apply=not args.no_apply, attach=args.cmd == "attach")
     if args.cmd == "profile":

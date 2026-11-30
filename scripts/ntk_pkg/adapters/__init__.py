@@ -214,6 +214,12 @@ class Fleet(Adapter):
     def stale_entries(self, state, root):
         return [e for v in self.stale_by(state, root).values() for e in v]
 
+    def prune_stale(self, cfg, state, root, dry, force, out):
+        rc = 0
+        for a in all():
+            rc = a.prune_stale(cfg, _state_for(state, a), root, dry, force, out) or rc
+        return rc
+
     def list_plugins(self, path):
         """The primary adapter's list (None if it can't be read) plus every
         other available adapter's (skipped when unreadable)."""
