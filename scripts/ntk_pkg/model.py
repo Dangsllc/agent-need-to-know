@@ -333,6 +333,43 @@ def discover(cfg, assigned=()):
     return out
 
 
+def worktree_main(path):
+    """Main checkout of a linked git worktree (its `.git` is a file pointing into
+    <main>/.git/worktrees/<name>), else None. Submodules and plain repos -> None."""
+    try:
+        with open(os.path.join(path, ".git")) as f:
+            line = f.readline().strip()
+    except OSError:  # no .git, or it is a directory (a normal repo)
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    gitdir = line[len("gitdir:"):].strip()
+    gitdir = os.path.normpath(os.path.join(path, gitdir))
+    try:
+        with open(os.path.join(gitdir, "commondir")) as f:
+            common = os.path.normpath(os.path.join(gitdir, f.read().strip()))
+    except OSError:
+        return None  # submodules have no commondir
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+
+
+def effective_projects(cfg, projects, rels=None):
+    """projects plus, for each discovered folder with no entry that is a linked
+    worktree of a managed checkout, a copy of that checkout's entry tagged
+    `worktree_of`. Read-only view: never pass it to save_projects."""
+    out = dict(projects)
+    for rel in (rels if rels is not None else discover(cfg, projects.keys())):
+        if rel in projects or rel == ".":
+            continue
+        main = worktree_main(abs_of(cfg, rel))
+        if not main:
+            continue
+        _, key = find_project_key(cfg, projects, main)
+        if key is not None and key != ".":
+            out[rel] = dict(projects[key], worktree_of=key)
+    return out
+
+
 def abs_of(cfg, rel):
     return cfg.root if rel in (".", "") else os.path.join(cfg.root, rel)
 

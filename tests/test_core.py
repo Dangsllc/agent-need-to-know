@@ -1148,3 +1148,66 @@ class TestCapabilityApi(Env):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWorktrees(Env):
+    """A linked git worktree with no entry inherits its main checkout's entry."""
+
+    def make_worktree(self, main_rel, wt_rel, name="wt"):
+        main = os.path.join(self.root, main_rel)
+        gd = os.path.join(main, ".git", "worktrees", name)
+        os.makedirs(gd)
+        with open(os.path.join(gd, "commondir"), "w") as f:
+            f.write("../..\n")
+        wt = os.path.join(self.root, wt_rel)
+        os.makedirs(os.path.join(wt, ".claude"))
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write("gitdir: %s\n" % gd)
+        return wt
+
+    def test_worktree_main(self):
+        wt = self.make_worktree("app", "app-feature")
+        self.assertEqual(model.worktree_main(wt), os.path.join(self.root, "app"))
+        self.assertIsNone(model.worktree_main(os.path.join(self.root, "app")))  # .git is a dir
+        sub = os.path.join(self.root, "other", "sub")  # submodule: gitdir with no commondir
+        os.makedirs(os.path.join(self.root, "other", ".git", "modules", "sub"))
+        os.makedirs(sub)
+        with open(os.path.join(sub, ".git"), "w") as f:
+            f.write("gitdir: ../.git/modules/sub\n")
+        self.assertIsNone(model.worktree_main(sub))
+
+    def test_scan_inherits(self):
+        self.make_worktree("app", "app-feature")
+        cfg = config.load_config()
+        rows = {r["path"]: r for r in engine.scan(cfg)["projects"]}
+        r = rows["app-feature"]
+        self.assertNotEqual(r["status"], "new")
+        self.assertEqual(r["worktree_of"], "app")
+        self.assertEqual(r["attached"], ["py", "ts"])
+        self.assertIn("worktree of app", engine.render_table({"projects": [r]}))
+        self.assertNotIn("app-feature", self.projects())  # nothing written
+
+    def test_unmanaged_main_stays_new(self):
+        self.make_worktree("newone", "newone-feature")
+        cfg = config.load_config()
+        rows = {r["path"]: r for r in engine.scan(cfg)["projects"]}
+        self.assertEqual(rows["newone-feature"]["status"], "new")
+        self.assertIsNone(rows["newone-feature"]["worktree_of"])
+
+    def test_check_path_not_new(self):
+        wt = self.make_worktree("app", "app-feature")
+        self.assertNotIn("no plugin profile", self.check(wt))
+
+    def test_attach_seeds_inherited_entry(self):
+        self.make_worktree("app", "app-feature")
+        cfg = config.load_config()
+        with contextlib.redirect_stdout(io.StringIO()):
+            engine.do_attach(cfg, "app-feature", "sec", out=lambda m: None, apply=False)
+        self.assertEqual(self.projects()["app-feature"]["profiles"], ["py", "ts", "sec"])
+
+    def test_detach_seeds_inherited_entry(self):
+        self.make_worktree("app", "app-feature")
+        cfg = config.load_config()
+        rc = engine.do_attach(cfg, "app-feature", "ts", out=lambda m: None, apply=False, attach=False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.projects()["app-feature"]["profiles"], ["py"])

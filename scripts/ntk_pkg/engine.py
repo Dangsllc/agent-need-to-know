@@ -10,12 +10,30 @@ import time
 from . import adapters, history, lifecycle, model
 from .config import (SCRIPTS_DIR, atomic_write, config_path, legacy_notes, load_config, log_change,
                      read_json, state_read, state_write, write_json_2)
-from .model import (NAME_RE, _uniq, foreign_tool, _visible, abs_of, discover, find_project_key, load_profiles,
-                    load_projects, norm_conn, norm_entry, resolve, save_profiles, save_projects)
+from .model import (NAME_RE, _uniq, foreign_tool, _visible, abs_of, discover, effective_projects, find_project_key,
+                    load_profiles, load_projects, norm_conn, norm_entry, resolve, save_profiles, save_projects,
+                    ser_entry)
 
 
 CACHE_TTL = 300
 
+
+
+def _eff_projects(cfg):
+    """Entries as read paths see them: projects.json plus worktrees inheriting
+    their main checkout's entry (model.effective_projects)."""
+    return effective_projects(cfg, load_projects(cfg)["projects"])
+
+
+def _seed_entry(cfg, d, rel):
+    """Entry for rel in the raw projects dict d, creating it from an inherited
+    worktree entry when there is one, so an edit keeps what it inherited. -> entry or None."""
+    e = d["projects"].get(rel)
+    if e is None:
+        inh = effective_projects(cfg, d["projects"], [rel]).get(rel)
+        if inh is not None:
+            e = d["projects"][rel] = norm_entry(ser_entry(inh))
+    return e
 
 def A():
     return adapters.get()
@@ -61,7 +79,7 @@ def evaluate(cfg, rel, entry, profiles, defaults, cj, plugin_list, connectors_av
                            if r in profiles and r not in des["attached"]],
            "inline_items": des["inline_items"], "drift": [], "missing": [], "missing_hints": {},
            "plugins": [], "connectors": [], "cost": None, "desired": des,
-           "foreign": des["foreign"]}
+           "foreign": des["foreign"], "worktree_of": (entry or {}).get("worktree_of")}
     ad = A()
     actual_off = ad.connectors_off(cj, ap)
     enabled = {p["id"] for p in plugin_list or [] if p["enabled"] and not ad.is_self(p["id"])}
@@ -159,7 +177,7 @@ def global_status(cfg, plugin_list=None):
     """Global plugins from the profiles alone (no per-project plugin lists): one
     `list_plugins` call for their actual state. -> [entry] or None if unreadable."""
     profiles, meta = load_profiles(cfg)
-    projects = load_projects(cfg)["projects"]
+    projects = _eff_projects(cfg)
     pl = plugin_list if plugin_list is not None else A().list_plugins(cfg.root)
     if pl is None:
         return None
@@ -228,7 +246,7 @@ def account_wide_summary(rows, aw, policy):
 
 def _wanting(cfg, pid):
     profiles, meta = load_profiles(cfg)
-    projects = load_projects(cfg)["projects"]
+    projects = _eff_projects(cfg)
     return [r for r in projects if os.path.isdir(abs_of(cfg, r))
             and pid in resolve(profiles, meta["default_profiles"], projects[r], None)["plugins"]]
 
@@ -365,7 +383,9 @@ def scan(cfg, fresh=False):
     cj = A().load_state()
     cache = load_cache(cfg)
     now = time.time()
-    rels = _uniq(discover(cfg, projects.keys()) + list(projects.keys()))
+    found = discover(cfg, projects.keys())
+    eff = effective_projects(cfg, projects, found)
+    rels = _uniq(found + list(projects.keys()))
     live = [r for r in rels if os.path.isdir(abs_of(cfg, r))]
 
     def need(r):
@@ -397,7 +417,7 @@ def scan(cfg, fresh=False):
     for r in rels:
         ap = abs_of(cfg, r)
         pl = (cache["projects"].get(ap) or {}).get("plugins") if r in live else None
-        row = evaluate(cfg, r, projects.get(r), profiles, defaults, cj, pl, connectors, costs, aw)
+        row = evaluate(cfg, r, eff.get(r), profiles, defaults, cj, pl, connectors, costs, aw)
         row["missing_hints"] = {i: A().missing_hint(i, oi) for i in row["missing"]}
         rows.append(row)
     stale = A().stale_entries(cj, cfg.root)
@@ -456,7 +476,7 @@ def describe_act(a):
 
 def plan_project(cfg, rel, ctx, only=None):
     """-> (row, acts, err) where err is (message, rc) or None."""
-    projects = ctx["projects"] if "projects" in ctx else load_projects(cfg)["projects"]
+    projects = ctx["projects"] if "projects" in ctx else _eff_projects(cfg)
     entry = projects.get(rel)
     if not entry:
         return None, [], ("%s has no entry in projects.json; attach a profile first" % rel, 2)
@@ -527,7 +547,7 @@ def _fetch_lists(cfg, rels):
 
 
 def apply_all(cfg, dry=False, out=print):
-    projects = load_projects(cfg)["projects"]
+    projects = _eff_projects(cfg)
     rels = [r for r in projects if os.path.isdir(abs_of(cfg, r))]
     ctx = {"projects": projects, "lists": _fetch_lists(cfg, rels)}
     get_connectors(cfg, ctx)
@@ -583,7 +603,7 @@ def do_attach(cfg, rel, profile, out=print, apply=True, attach=True):
     if not _need_profile(profiles, profile, out):
         return 2
     d = load_projects(cfg)
-    e = d["projects"].get(rel)
+    e = _seed_entry(cfg, d, rel)
     if attach:
         if e is None:
             e = d["projects"][rel] = norm_entry({})
@@ -662,7 +682,7 @@ def profile_edit(cfg, name, op, kind, ident, dry=False, apply=True, out=print):
             out("%s does not %s %s %s" % (name, "deny" if op == "undeny" else "have", kind, ident))
             return 2, []
         new_profiles[name][key] = [x for x in cur if x != ident]
-    projects = load_projects(cfg)["projects"]
+    projects = _eff_projects(cfg)
     rels = _affected(projects, meta["default_profiles"], name)
     if dry:
         affected = _project_changes(cfg, rels, projects, new_profiles, meta["default_profiles"])
@@ -742,7 +762,7 @@ def do_inline(cfg, rel, kind, ident, value, out=print, apply=True):
     """Set (on/off) or clear an inline exception, then apply just that item."""
     profiles, meta = load_profiles(cfg)
     d = load_projects(cfg)
-    e = d["projects"].get(rel)
+    e = _seed_entry(cfg, d, rel)
     if e is None:
         out("%s has no entry in projects.json; attach a profile first" % rel)
         return 2
@@ -802,7 +822,7 @@ def profile_default(cfg, op, name, dry=False, apply=True, out=print):
             out("%s is not a default profile" % name)
             return 2, []
         cur.remove(name)
-    projects = load_projects(cfg)["projects"]
+    projects = _eff_projects(cfg)
     rels = list(projects)
     if dry:
         affected = _project_changes(cfg, rels, projects, profiles, cur)
@@ -832,7 +852,7 @@ def check_path(path, hook=False):
                 hf.write("shown\n")
             _emit(hint, hook)
         return
-    projects = load_projects(cfg)["projects"]
+    projects = _eff_projects(cfg)
     rel, key = find_project_key(cfg, projects, path)
     if rel is None:
         return
@@ -887,11 +907,18 @@ def _emit(msg, hook, plain=None):
 
 
 # ------------------------------------------------------------------ snapshot
+def _profiles_cell(p, sep):
+    """Attached profiles; a worktree that inherits says where from."""
+    if p.get("worktree_of"):
+        return "worktree of %s" % p["worktree_of"]
+    return sep.join(p["attached"]) or "-"
+
+
 def render_table(state):
     cols = ("path", "profiles", "status", "plugins on", "connectors on", "inline")
     rows = []
     for p in state["projects"]:
-        rows.append((p["path"], ",".join(p["attached"]) or "-", p["status"],
+        rows.append((p["path"], _profiles_cell(p, ","), p["status"],
                      ", ".join(x["id"].split("@")[0] for x in p["plugins"] if x["enabled"]) or "-",
                      ", ".join(c["name"] for c in p["connectors"] if not c["actual_off"]) or "-",
                      str(len(p["inline_items"])) if p["inline_items"] else "-"))
@@ -913,7 +940,7 @@ def snapshot(cfg):
              "", "| project | profiles | status | plugins on | connectors on | inline | notes |", "|---|---|---|---|---|---|---|"]
     for p in st["projects"]:
         lines.append("| %s |" % " | ".join(md_escape(x) for x in (
-            p["path"], ", ".join(p["attached"]) or "-", p["status"],
+            p["path"], _profiles_cell(p, ", "), p["status"],
             ", ".join(x["id"] for x in p["plugins"] if x["enabled"]) or "-",
             ", ".join(c["name"] for c in p["connectors"] if not c["actual_off"]) or "-",
             ", ".join("%s %s %s" % (i["kind"], i["id"], i["value"]) for i in p["inline_items"]) or "-",
