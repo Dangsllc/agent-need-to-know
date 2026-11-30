@@ -897,9 +897,14 @@ def prune(cfg, dry=False, force=False, out=print):
             log_change(cfg, r, "project", "gone", "removed")
     if gone and not dry:
         save_projects(cfg, d)
-    rc = A().prune_stale(cfg, A().load_state(), cfg.root, dry, force, out)
-    if not gone and not A().stale_entries(A().load_state(), cfg.root):
-        out("nothing stale" if not dry else "nothing to prune")
+    state = A().load_state()
+    tool_stale = A().stale_entries(state, cfg.root)
+    if not gone and not tool_stale:
+        out("nothing stale")
+        return 0
+    rc = A().prune_stale(cfg, state, cfg.root, dry, force, out)
+    if tool_stale and not dry:
+        out("`ntk undo` restores projects.json entries only; to restore a tool's entry, use the backup named above")
     return rc
 
 

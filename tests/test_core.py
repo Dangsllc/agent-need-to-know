@@ -1267,6 +1267,16 @@ class TestPrune(Env):
             engine.undo_change(cfg, None)
         self.assertIn("moved", self.projects())
 
+    def test_only_tool_entries_stale(self):
+        pr = jload(os.path.join(self.data, "projects.json"))
+        del pr["projects"]["moved"]
+        jdump(pr, os.path.join(self.data, "projects.json"))
+        rc, out = self.run_cli()
+        self.assertEqual(rc, 0)
+        self.assertIn("removing ~/.claude.json entry %s" % self.gone_abs, out)
+        self.assertNotIn("nothing stale", out)
+        self.assertIn("backup of the old ~/.claude.json", out)
+
     def test_nothing_stale(self):
         self.run_cli()
         rc, out = self.run_cli()
