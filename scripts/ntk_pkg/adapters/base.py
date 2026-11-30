@@ -105,6 +105,11 @@ class Adapter(object):
         """Entries in the tool's state for folders under `root` that no longer exist."""
         return []
 
+    def prune_stale(self, cfg, state, root, dry, force, out):
+        """Remove what stale_entries reports, backing up first. Prints one line per
+        entry (`would remove` when dry). -> rc (0 ok, 1 something failed)."""
+        return 0
+
     def discover_capabilities(self, lists, account, connectors):
         """{id: {"kind": "plugin"|"connector", "orgs": set}} for the capability registry."""
         return {}

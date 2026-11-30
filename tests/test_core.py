@@ -1213,3 +1213,62 @@ class TestWorktrees(Env):
         rc = engine.do_attach(cfg, "app-feature", "ts", out=lambda m: None, apply=False, attach=False)
         self.assertEqual(rc, 0)
         self.assertEqual(self.projects()["app-feature"]["profiles"], ["py"])
+
+
+class TestPrune(Env):
+    """`ntk prune`: gone projects.json entries (undoable) and stale ~/.claude.json entries."""
+
+    def setUp(self):
+        super().setUp()
+        pr = jload(os.path.join(self.data, "projects.json"))
+        pr["projects"]["moved"] = {"profiles": ["py"]}
+        jdump(pr, os.path.join(self.data, "projects.json"))
+        self.gone_abs = os.path.join(self.root, "moved")
+        self.keep_abs = os.path.join(self.root, "app")
+        jdump({"projects": {self.gone_abs: {"allowedTools": ["x"]},
+                            self.keep_abs: {"disabledMcpServers": ["claude.ai Slack"]},
+                            os.path.join(self.t, "outside-gone"): {}},
+               "other": 1}, self.cj)
+
+    def run_cli(self, *argv):
+        from ntk_pkg import cli
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(["prune"] + list(argv))
+        return rc, buf.getvalue()
+
+    def test_dry_run_changes_nothing(self):
+        before_cj, before_pr = slurp(self.cj), slurp(os.path.join(self.data, "projects.json"))
+        rc, out = self.run_cli("--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertIn("would remove projects.json entry moved", out)
+        self.assertIn("would remove ~/.claude.json entry %s" % self.gone_abs, out)
+        self.assertEqual(slurp(self.cj), before_cj)
+        self.assertEqual(slurp(os.path.join(self.data, "projects.json")), before_pr)
+
+    def test_prune_removes_only_stale(self):
+        rc, out = self.run_cli()
+        self.assertEqual(rc, 0)
+        self.assertNotIn("moved", self.projects())
+        self.assertIn("app", self.projects())
+        cj = jload(self.cj)
+        self.assertNotIn(self.gone_abs, cj["projects"])
+        self.assertIn(self.keep_abs, cj["projects"])
+        self.assertIn(os.path.join(self.t, "outside-gone"), cj["projects"])  # outside root: not ours
+        self.assertEqual(cj["other"], 1)
+        backups = [f for f in os.listdir(os.path.join(self.data, "backups")) if f.startswith("claude.json.")]
+        self.assertEqual(len(backups), 1)
+        self.assertIn(self.gone_abs, jload(os.path.join(self.data, "backups", backups[0]))["projects"])
+
+    def test_projects_entry_undoable(self):
+        self.run_cli()
+        cfg = config.load_config()
+        with contextlib.redirect_stdout(io.StringIO()):
+            engine.undo_change(cfg, None)
+        self.assertIn("moved", self.projects())
+
+    def test_nothing_stale(self):
+        self.run_cli()
+        rc, out = self.run_cli()
+        self.assertEqual(rc, 0)
+        self.assertIn("nothing stale", out)

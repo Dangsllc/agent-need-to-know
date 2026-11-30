@@ -308,6 +308,39 @@ def stale_entries(cj, root):
             if (k == root or k.startswith(root + os.sep)) and not os.path.isdir(k)]
 
 
+def prune_stale(cfg, cj, root, dry, out):
+    """Drop ~/.claude.json project entries under root whose folder is gone.
+    Backed up first, written atomically, verified. -> rc."""
+    stale = stale_entries(cj, root)
+    if not stale:
+        return 0
+    for k in stale:
+        out("%s ~/.claude.json entry %s" % ("would remove" if dry else "removing", k))
+    if dry:
+        return 0
+    path = claude_json_path()
+    dst = backup_claude_json(cfg)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    data = json.loads(text)
+    projs = data.get("projects") or {}
+    for k in stale:
+        projs.pop(k, None)
+    body = json.dumps(data, indent=detect_indent(text), ensure_ascii=False)
+    if text.endswith("\n"):
+        body += "\n"
+    atomic_write(path, body)
+    left = [k for k in stale if k in (read_json(path, {}).get("projects") or {})]
+    if left:
+        out("verification of %s failed: still has %s" % (path, ", ".join(left)))
+        return 1
+    for k in stale:
+        log_change(cfg, k, "claude.json entry", "stale", "removed")
+    if dst:
+        out("backup of the old ~/.claude.json: %s" % dst)
+    return 0
+
+
 def collect_seen(lists, oi, connectors):
     """Every capability this machine knows about: plugins in any project's list,
     synced plugins in any org manifest, and the claude.ai connectors."""
@@ -382,6 +415,9 @@ class ClaudeCodeAdapter(Adapter):
 
     def stale_entries(self, state, root):
         return stale_entries(state, root)
+
+    def prune_stale(self, cfg, state, root, dry, force, out):
+        return prune_stale(cfg, state, root, dry, out)
 
     def discover_capabilities(self, lists, account, connectors):
         return collect_seen(lists, account, connectors)

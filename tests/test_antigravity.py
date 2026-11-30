@@ -223,6 +223,56 @@ class Matching(AgEnv):
         self.assertEqual(a.stale_entries(a.load_state(), self.root), ["%s (Antigravity project Old)" % gone])
 
 
+class Prune(AgEnv):
+    def setUp(self):
+        super().setUp()
+        self.fixture_home()
+        self.gone = os.path.join(self.root, "gone")
+        self.p_old = self.project("p1", [self.gone], name="Old")
+        self.p_mixed = self.project("p2", [self.gone, self.app], name="Mixed")
+        self._orig_running = ag.app_running
+        jdump({"p1": {self.gone: [R1]}, "p2": {self.app: [R2]}}, ag.owned_path(self.data))
+
+    def tearDown(self):
+        ag.app_running = self._orig_running
+        super().tearDown()
+
+    def prune(self, running, **kw):
+        ag.app_running = lambda: running
+        out = []
+        rc = engine.prune(self.cfg(), out=out.append, **kw)
+        return rc, out
+
+    def test_moves_stale_project_to_backups(self):
+        rc, out = self.prune(False)
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.p_old))
+        self.assertTrue(os.path.exists(self.p_mixed))   # one folder still exists
+        bdir = os.path.join(self.data, "backups", "antigravity")
+        moved = [f for f in os.listdir(bdir) if f.startswith("p1.json.pruned-")]
+        self.assertEqual(len(moved), 1)
+        self.assertEqual(jload(os.path.join(bdir, moved[0]))["settings"], {"theme": "dark", "n": 3})
+        self.assertEqual(jload(ag.owned_path(self.data)), {"p2": {self.app: [R2]}})
+        self.assertTrue(any("removed Antigravity project Old" in l for l in out))
+
+    def test_skips_while_app_open(self):
+        rc, out = self.prune(True)
+        self.assertEqual(rc, 0)
+        self.assertTrue(os.path.exists(self.p_old))
+        self.assertTrue(any("left alone because the app is open" in l for l in out))
+
+    def test_unknown_running_state_needs_force(self):
+        self.prune(None)
+        self.assertTrue(os.path.exists(self.p_old))
+        self.prune(None, force=True)
+        self.assertFalse(os.path.exists(self.p_old))
+
+    def test_dry_run(self):
+        rc, out = self.prune(False, dry=True)
+        self.assertTrue(os.path.exists(self.p_old))
+        self.assertTrue(any(l.startswith("would remove Antigravity project Old") for l in out))
+
+
 class EndToEnd(AgEnv):
     def test_apply_writes_only_the_deny(self):
         self.fixture_home()

@@ -54,6 +54,7 @@ Declarations (class attributes): `kinds` (`plugin`, `mcp`, `skill`, `instruction
 | `read_project(path)` | file-only, fast: connectors off and enabled plugins (the hook uses only this) |
 | `load_state()`, `connectors_off(state, path)` | one read of the tool's global state per scan |
 | `account_info()`, `stale_entries()`, `describe()` | org names, folders the tool still remembers, descriptions |
+| `prune_stale(cfg, state, root, dry, force, out)` | remove what `stale_entries` reports, after a backup; may decline while the tool's app is open unless `force` |
 | `discover_capabilities(...)` | everything installed or available, for the registry |
 | `installable(id)`, `missing_hint(id, account)`, `unreadable_hint()` | what Apply can install, what to tell the user otherwise, what to suggest when the tool can't be read |
 | `is_global(id)`, `set_global(id, on, out)` | plugins the tool keeps one switch for, shared by every project (Claude Code's `@builtin` plugins); the core reports them once and sets them once, never per project |
