@@ -504,6 +504,7 @@ function row(p){
   var ts = el("td"); ts.appendChild(el("span","chip "+p.status,p.status));
   if(p.error) ts.appendChild(el("div","sub",p.error));
   if((p.inline_items||[]).length) ts.appendChild(el("div","sub",p.inline_items.length+" inline"));
+  if(p.worktree_of){ var wt = el("div","sub","worktree of "+p.worktree_of); wt.title = "A git worktree with no entry of its own: it uses "+p.worktree_of+"'s profiles. Changing a profile here gives it its own entry."; ts.appendChild(wt); }
   var installable = (p.missing||[]).some(function(i){ return /@claude-plugins-official$/.test(i); });
   if(!RO && !isBusy && ((p.drift||[]).length || installable) && p.status!=="error"){
     var ab = btn("Apply","btn sm", function(){ act(p.path, [["/api/apply",{path:p.path}]], "Applying "+p.path); });

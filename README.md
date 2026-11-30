@@ -64,6 +64,7 @@ ntk follows the pattern used for managing permissions in cloud environments.
 - **Explicit deny wins.** A `deny_*` entry in any attached profile removes the item, whatever else grants it.
 - **Connectors are denied by default.** Every claude.ai connector that no attached profile grants is turned off, including ones your account adds later.
 - **Inline exceptions** (`inline`: `plugins_on`, `plugins_off`, `connectors_on`, `connectors_off`) are for one-offs. The page flags them and `scan` counts them. Prefer a profile. An inline `off` is a deny and wins; an inline `on` cannot override a profile deny.
+- **Which folders count.** Every visible top-level folder is a project. A subfolder counts on its own only when it has its own `.claude/` (or `.git` under an unassigned parent); otherwise it inherits its parent. A linked git worktree with no entry of its own uses the entry of the checkout it was made from, shown as `worktree of <path>`; attaching or detaching a profile there gives it its own entry, starting from the inherited one.
 - `recommended` lists profiles the page offers as one-click suggestions.
 - Statuses: `ok`; `drift` (actual differs from desired); `missing` (a wanted plugin is not present, with a hint); `error` (plugin list failed, or an unknown profile is attached); `new` (no entry); `gone` (folder removed).
 
