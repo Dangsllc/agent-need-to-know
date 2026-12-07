@@ -134,6 +134,12 @@ ul.efx{margin:0;padding-left:16px;font-size:12px}
 .picker{margin:6px 0;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
 .picker label{display:inline-block;margin:2px 10px 2px 0;white-space:nowrap;font-size:12.5px}
 .picker h4{margin:6px 0 2px;font-size:11px;text-transform:uppercase;color:var(--muted);letter-spacing:.04em}
+.ctx select{font-size:12px;padding:1px 4px;max-width:130px}
+.ctx .sub{display:block;margin-top:2px}
+.ctx .warn{color:var(--warn)}
+.ctx input[type=text]{width:84px;padding:1px 6px;font-size:12px}
+.ctxbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctxbar select{font-size:12.5px}
 .tag{font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:6px}
 @media (max-width:600px){ h1{font-size:16px} }
 </style>
@@ -209,6 +215,8 @@ var pendingEdit = null;   // {name, op, kind, id, affected}
 var FOREIGN = /^[a-z0-9-]+:/;  // ids for another tool (`codex:mcp:github`): shown greyed, never enforced
 var expandedOff = {};     // path -> show off connectors
 var showNewForm = false;
+var ctxCustom = {};        // path (or "(default)") -> custom-number input open
+var ctxPending = null;     // {value, affected, ok}: default context window change awaiting confirm
 
 function el(tag, cls, text){ var e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e; }
 function btn(label, cls, fn, disabled){
@@ -259,6 +267,114 @@ async function act(key, steps, label){
 function attachTo(p, name){ act(p.path, [["/api/attach",{path:p.path,profile:name}]], "Attaching "+name+" to "+p.path); }
 function detachFrom(p, name){ act(p.path, [["/api/detach",{path:p.path,profile:name}]], "Detaching "+name+" from "+p.path); }
 function setInline(p, kind, id, value){ act(p.path, [["/api/inline",{path:p.path,kind:kind,id:id,value:value}]], "Inline "+value+" "+short(id)); }
+
+// ------------------------------------------------------------ context window
+var CTX_PRESETS = ["auto", 400000, 1000000];
+function fmtW(v){
+  if(v===null || v===undefined) return "not set";
+  if(v==="auto" || typeof v!=="number") return String(v);
+  if(v%1000000===0) return (v/1000000)+"M";
+  if(v%1000===0) return (v/1000)+"k";
+  return String(v);
+}
+function parseW(t){
+  var m = /^\s*(\d+(?:\.\d+)?)\s*([km]?)\s*$/i.exec(t||"");
+  if(/^\s*auto\s*$/i.test(t||"")) return "auto";
+  if(!m) return null;
+  var n = Math.round(parseFloat(m[1]) * ({"":1,k:1000,m:1000000})[m[2].toLowerCase()]);
+  return (n>=100000 && n<=1000000) ? n : null;
+}
+function ctxOptions(sel, cur, extra){
+  extra.forEach(function(o){ var e=el("option",null,o[1]); e.value=o[0]; sel.appendChild(e); });
+  var vals = CTX_PRESETS.slice(); if(typeof cur==="number" && vals.indexOf(cur)<0) vals.push(cur);
+  vals.forEach(function(v){ var e=el("option",null,v==="auto"?"Auto ("+W("brand")+" picks)":fmtW(v)); e.value=String(v); sel.appendChild(e); });
+  var c = el("option",null,"Custom..."); c.value="custom"; sel.appendChild(c);
+}
+function ctxCustomInput(key, onSet){
+  var w = el("span"); var inp = el("input"); inp.type="text"; inp.placeholder="e.g. 600k"; inp.setAttribute("aria-label","Context window in tokens");
+  w.appendChild(inp);
+  w.appendChild(btn("Set","btn sm", function(){
+    var v = parseW(inp.value);
+    if(v===null){ setMsg("Context window: auto, or 100k to 1M tokens (e.g. 600k, 250000).", true); return; }
+    delete ctxCustom[key]; onSet(v);
+  }));
+  w.appendChild(btn("Cancel","btn sm", function(){ delete ctxCustom[key]; render(); }));
+  setTimeout(function(){ inp.focus(); }, 0);
+  return w;
+}
+function setCtx(p, v){ act(p.path, [["/api/context",{path:p.path,value:v}]], "Context window "+(v==="default"?"default":fmtW(v))+" for "+p.path); }
+function ctxCell(p){
+  var td = el("td","ctx"), cw = p.context, C = state.context||{};
+  if(!cw){ td.appendChild(el("span","sub","-")); return td; }
+  var key = p.path, managedHere = p.status!=="new" && p.status!=="gone";
+  if(ctxCustom[key]){ td.appendChild(ctxCustomInput(key, function(v){ setCtx(p, v); })); return td; }
+  var own = cw.source==="override";
+  var sel = el("select"); sel.setAttribute("aria-label","Context window for "+p.path);
+  var defLabel = C.default!=null ? "Default ("+fmtW(C.default)+")" : "Default (not managed)";
+  ctxOptions(sel, own ? cw.desired : null, [["default", defLabel]]);
+  sel.value = own ? String(cw.desired) : "default";
+  if(RO || !managedHere || busy[p.path]) sel.disabled = true;
+  sel.addEventListener("change", function(){
+    var v = sel.value;
+    if(v==="custom"){ ctxCustom[key] = true; render(); return; }
+    setCtx(p, v==="default" ? "default" : (v==="auto" ? "auto" : parseInt(v,10)));
+  });
+  td.appendChild(sel);
+  var note;
+  if(cw.auto_overridden_by && Object.keys(cw.auto_overridden_by).length && !cw.change) note = el("span","sub warn","Auto falls back to /autocompact's saved window: "+Object.keys(cw.auto_overridden_by).map(function(m){ return fmtW(cw.auto_overridden_by[m]); }).join(", "));
+  else if(cw.change && cw.desired!=null) note = el("span","sub warn", "file: "+fmtW(cw.actual)+(cw.actual!=null && !cw.ours ? " (set outside ntk)" : "")+"; Apply sets "+fmtW(cw.desired));
+  else if(cw.change) note = el("span","sub warn", "file: "+fmtW(cw.actual)+" (set by ntk, no longer managed; Apply removes it)");
+  else if(cw.desired==null && cw.actual!=null) note = el("span","sub", "file: "+fmtW(cw.actual)+" (not managed)");
+  if(note) td.appendChild(note);
+  td.title = "Claude Code's auto-compact window (autoCompactWindow in .claude/settings.local.json). New sessions use it; restart a running session to pick up a change.";
+  return td;
+}
+function ctxPanel(){
+  var C = state.context||{};
+  if(!C.supported) return null;
+  var pn = el("div","panel gstrip");
+  var bar = el("div","ctxbar");
+  bar.appendChild(el("span","glabel","Context window"));
+  if(ctxCustom["(default)"]) bar.appendChild(ctxCustomInput("(default)", function(v){ ctxDry(v); }));
+  else {
+    var sel = el("select"); sel.setAttribute("aria-label","Default context window");
+    ctxOptions(sel, C.default, [["off","Not managed"]]);
+    sel.value = C.default==null ? "off" : String(C.default);
+    if(RO || busy.ctxdefault || ctxPending) sel.disabled = true;
+    sel.addEventListener("change", function(){
+      var v = sel.value;
+      if(v==="custom"){ ctxCustom["(default)"] = true; render(); return; }
+      ctxDry(v==="off" ? "off" : (v==="auto" ? "auto" : parseInt(v,10)));
+    });
+    bar.appendChild(sel);
+  }
+  var managed = state.projects.filter(function(p){ return p.context && p.status!=="new" && p.status!=="gone"; });
+  var own = managed.filter(function(p){ return p.context.source==="override"; }).length;
+  var drift = managed.filter(function(p){ return p.context.change; }).length;
+  bar.appendChild(el("span","hint", C.default==null
+    ? " ntk sets it only in projects with their own window ("+own+"). Pick a default to manage every project."
+    : " default for every project; "+own+" project"+(own===1?" has":"s have")+" its own (pick it in the Context column)."+(drift ? " "+drift+" to apply." : "")));
+  pn.appendChild(bar);
+  if(C.env) pn.appendChild(el("div","hint warn","CLAUDE_CODE_AUTO_COMPACT_WINDOW="+C.env+" is set in ntk's environment; where sessions inherit it, it overrides every project's setting."));
+  var ao = C.auto_overridden_by || {}, aok = Object.keys(ao);
+  if(aok.length) pn.appendChild(el("div","hint warn","Projects set to Auto still use the per-model window /autocompact saved ("+aok.map(function(m){ return m+": "+fmtW(ao[m]); }).join(", ")+"). Pick a token count here to override it, or remove those values from modelSettings in your "+W("brand")+" settings."));
+  if(ctxPending){
+    var pe = ctxPending;
+    pn.appendChild(confirmUI("Set the default context window to "+(pe.value==="off"?"not managed":fmtW(pe.value))+".", pe.affected, "ctxdefault", pe.ok,
+      function(){ var v = ctxPending.value; ctxPending = null; act("ctxdefault", [["/api/context-default",{value:v}]], "Setting the default context window"); },
+      function(){ ctxPending = null; render(); }));
+  }
+  return pn;
+}
+function ctxDry(v){
+  if(RO || busy.ctxdefault) return;
+  busy.ctxdefault = "Checking"; render();
+  api("/api/context-default", {value:v, dry_run:true}).then(function(j){
+    ctxPending = {value:v, affected:j.affected||[], ok:j.ok};
+    if(!j.ok) setMsg((j.messages||[]).join("; "), true);
+  }).catch(function(e){ setMsg("Failed: "+e.message, true); })
+    .then(function(){ delete busy.ctxdefault; render(); });
+}
 
 function grantors(kind, id){
   return Object.keys(state.profiles||{}).filter(function(n){
@@ -420,6 +536,7 @@ function renderBanners(){
   var bn = document.getElementById("banners"); bn.textContent="";
   (state.warnings||[]).forEach(function(w){ var d = el("div","panel",w); d.setAttribute("role","alert"); bn.appendChild(d); });
   if(tab!=="projects") return;
+  var cpn = ctxPanel(); if(cpn) bn.appendChild(cpn);
   if((state.missing||[]).length){
     var p = el("details","panel"); p.open = state.missing.length <= 4;
     p.appendChild(el("summary",null,"Missing on this account ("+state.missing.length+" plugins, click to "+(p.open?"collapse":"expand")+")"));
@@ -486,7 +603,7 @@ function renderProjects(){
     var b = btn("Copy /project-setup command","btn sm", function(){ copy(cmd,b); });
     r.appendChild(b); nl.appendChild(r);
   });
-  var cols = ["Project","Status","Profiles","Plugins","Connectors"]; if(state.has_costs) cols.push("Plugin tokens");
+  var cols = ["Project","Status","Profiles","Plugins","Connectors"]; if((state.context||{}).supported) cols.push("Context"); if(state.has_costs) cols.push("Plugin tokens");
   var th = document.getElementById("thead"); th.textContent="";
   cols.forEach(function(c){ th.appendChild(el("th",null,c)); });
   var q = document.getElementById("q").value.toLowerCase(), sf = document.getElementById("sf").value;
@@ -585,6 +702,7 @@ function row(p){
     if(ci) tc.appendChild(popover(p,"connector",menu.id,ci));
   }
   tr.appendChild(tc);
+  if((state.context||{}).supported) tr.appendChild(ctxCell(p));
   if(state.has_costs) tr.appendChild(el("td","mono", p.cost==null?"":String(p.cost)));
   return tr;
 }

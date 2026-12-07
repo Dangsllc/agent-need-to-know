@@ -19,7 +19,8 @@ What routes:
   joined across adapters (each adapter keeps only ids it owns).
 
 From the primary adapter only: read_project (the SessionStart hook is Claude
-Code's, and file-only) and account_info.
+Code's, and file-only), account_info and the context window
+(read_context_window; plan asks the primary adapter for its context act).
 """
 from .base import Adapter  # noqa: F401
 from .antigravity import AntigravityAdapter
@@ -236,7 +237,7 @@ class Fleet(Adapter):
         acts = []
         for a in all():
             v = _view(row, a)
-            if v["plugins"] or v["connectors"]:
+            if v["plugins"] or v["connectors"] or (a is primary() and row.get("context")):
                 acts += a.plan(v, only)
         return acts
 
@@ -255,6 +256,13 @@ class Fleet(Adapter):
     # --- primary adapter only (see the module docstring) ------------------
     def read_project(self, path):
         return primary().read_project(path)
+
+    @property
+    def supports_context_window(self):
+        return bool(primary().supports_context_window)
+
+    def read_context_window(self, cfg, path):
+        return primary().read_context_window(cfg, path)
 
     def account_info(self):
         return primary().account_info()

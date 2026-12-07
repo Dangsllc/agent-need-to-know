@@ -11,8 +11,8 @@ from . import adapters, history, lifecycle, model
 from .config import (SCRIPTS_DIR, atomic_write, config_path, legacy_notes, load_config, log_change,
                      read_json, state_read, state_write, write_json_2)
 from .model import (NAME_RE, _uniq, foreign_tool, _visible, abs_of, discover, effective_projects, find_project_key,
-                    load_profiles, load_projects, norm_conn, norm_entry, resolve, save_profiles, save_projects,
-                    ser_entry)
+                    fmt_window, load_profiles, load_projects, norm_conn, norm_entry, norm_window, resolve,
+                    resolve_window, save_profiles, save_projects, ser_entry)
 
 
 CACHE_TTL = 300
@@ -98,7 +98,26 @@ def _tool(cid):
     return o.name if o else ""
 
 
-def evaluate(cfg, rel, entry, profiles, defaults, cj, plugin_list, connectors_avail, costs, aw=None):
+def _context(cfg, ap, entry, window_default, gone):
+    """Desired vs actual context window for one project, or None when the tool
+    has no such setting. desired None = ntk doesn't manage it here; a value ntk
+    wrote earlier is then removed (change), anything else is left alone."""
+    ad = A()
+    if gone or not ad.supports_context_window:
+        return None
+    cur = ad.read_context_window(cfg, ap) or {}
+    want, src = resolve_window(window_default, entry)
+    actual, ours = cur.get("value"), bool(cur.get("ours"))
+    change = (actual != want) if want is not None else ours
+    per_model = cur.get("per_model") or {}
+    return {"desired": want, "source": src, "actual": actual, "ours": ours, "change": change,
+            "env": cur.get("env"),
+            # "auto" falls back to these per-model windows (saved by /autocompact)
+            "auto_overridden_by": per_model if want == "auto" and per_model else {}}
+
+
+def evaluate(cfg, rel, entry, profiles, defaults, cj, plugin_list, connectors_avail, costs, aw=None,
+             window_default=None):
     ap = abs_of(cfg, rel)
     gone = not os.path.isdir(ap)
     des = _resolve(profiles, defaults, entry, connectors_avail)
@@ -175,10 +194,18 @@ def evaluate(cfg, rel, entry, profiles, defaults, cj, plugin_list, connectors_av
         res["connectors"].append({"name": c, "desired_off": d_off, "actual_off": a_off, "available": c in avail,
                                   "sources": sc.get(c, []), "denied_by": dc_.get(c, []), "inline": iv,
                                   "tool": _tool(c), "mixed": is_mixed})
+    cw = res["context"] = _context(cfg, ap, entry, window_default, gone)
+    if cw and cw["change"]:
+        res["drift"].append("context window is %s, %s" % (
+            fmt_window(cw["actual"]) if cw["actual"] is not None else "not set",
+            "ntk wants %s" % fmt_window(cw["desired"]) if cw["desired"] is not None
+            else "set by ntk but no longer managed (Apply removes it)"))
     if costs is not None:
         res["cost"] = sum(costs.get(p["id"], 0) for p in res["plugins"] if p["desired"])
     if not entry:  # no entry, so nothing is desired and nothing can drift
         res["drift"], res["missing"] = [], []
+        if cw:
+            cw["change"] = False
         for p in res["plugins"]:
             if not p["global"]:
                 p["state"] = "on" if p["enabled"] else p["state"]
@@ -460,7 +487,8 @@ def scan(cfg, fresh=False):
     for r in rels:
         ap = abs_of(cfg, r)
         pl = (cache["projects"].get(ap) or {}).get("plugins") if r in live else None
-        row = evaluate(cfg, r, eff.get(r), profiles, defaults, cj, pl, connectors, costs, aw)
+        row = evaluate(cfg, r, eff.get(r), profiles, defaults, cj, pl, connectors, costs, aw,
+                       window_default=meta["context_window"])
         row["missing_hints"] = {i: A().missing_hint(i, oi) for i in row["missing"]}
         rows.append(row)
     stale_by = A().stale_by(cj, cfg.root) if hasattr(A(), "stale_by") else {"": A().stale_entries(cj, cfg.root)}
@@ -497,6 +525,11 @@ def scan(cfg, fresh=False):
         "undo": history.latest_undoable(cfg), "history": history.entries(cfg)[:60],
         "account_wide": account_wide_summary(rows, aw, meta["account_wide_policy"]),
         "account_wide_policy": meta["account_wide_policy"],
+        "context": {"supported": bool(A().supports_context_window), "default": meta["context_window"],
+                    "env": next((r["context"]["env"] for r in rows if r.get("context") and r["context"].get("env")), None),
+                    "auto_overridden_by": next((r["context"]["auto_overridden_by"] for r in rows
+                                                if r.get("context") and r["context"].get("auto_overridden_by")
+                                                and r["status"] not in ("new", "gone")), {})},
         "changelog": history.change_log(cfg, 300),
         "capabilities": lifecycle.caps_view(caps, rows, profiles, oi, seen_ids),
         "warnings": list(model.WARNINGS), "notes": legacy_notes(),
@@ -515,6 +548,9 @@ def describe_act(a):
         return "connector %s %s->%s" % (a["item"], a["old"], a["new"])
     if a["kind"] == "global":
         return "global plugin %s %s->%s (every project)" % (a["item"], a["old"], a["new"])
+    if a["kind"] == "context":
+        f = lambda v: "unset" if v is None else fmt_window(v)
+        return "context window %s->%s%s" % (f(a["old"]), f(a["new"]), " (set outside ntk)" if a.get("outside") else "")
     return "missing %s (skipped)" % a["item"]
 
 
@@ -535,7 +571,7 @@ def plan_project(cfg, rel, ctx, only=None):
     if "aw" not in ctx:
         ctx["aw"] = set(A().account_wide())
     row = evaluate(cfg, rel, entry, profiles, meta["default_profiles"], A().load_state(), pl,
-                   get_connectors(cfg, ctx), None, ctx["aw"])
+                   get_connectors(cfg, ctx), None, ctx["aw"], window_default=meta["context_window"])
     if row["unknown_profiles"]:
         return row, [], ("%s: unknown profile(s): %s" % (rel, ", ".join(row["unknown_profiles"])), 2)
     return row, A().plan(row, only), None
@@ -576,6 +612,8 @@ def _tally(acts, t):
             k = "connector changes"
         elif a["kind"] == "global":
             k = "global changes"
+        elif a["kind"] == "context":
+            k = "context window changes"
         else:
             k = "missing (skipped)"
         t[k] = t.get(k, 0) + 1
@@ -689,16 +727,22 @@ def _cached_lists(cfg, rels):
     return lists
 
 
-def _project_changes(cfg, rels, projects, profiles, defaults):
+_UNSET = object()
+
+
+def _project_changes(cfg, rels, projects, profiles, defaults, window_default=_UNSET, only=None):
     """What apply would do for each project under the given (possibly edited) profiles."""
     lists = _cached_lists(cfg, rels)
     cj, conn, res = A().load_state(), get_connectors(cfg), []
+    if window_default is _UNSET:
+        window_default = load_profiles(cfg)[1]["context_window"]
     for r in rels:
         if r not in lists or lists[r] is None:
             res.append({"path": r, "changes": [], "note": "not scanned"})
             continue
-        row = evaluate(cfg, r, projects[r], profiles, defaults, cj, lists[r], conn, None)
-        res.append({"path": r, "changes": [describe_act(a) for a in A().plan(row)]})
+        row = evaluate(cfg, r, projects[r], profiles, defaults, cj, lists[r], conn, None,
+                       window_default=window_default)
+        res.append({"path": r, "changes": [describe_act(a) for a in A().plan(row, only)]})
     return res
 
 
@@ -883,6 +927,78 @@ def profile_default(cfg, op, name, dry=False, apply=True, out=print):
 
 
 
+# ------------------------------------------------------------- context window
+CONTEXT_ONLY = ("context", "")
+
+
+def set_context_window(cfg, rel, value, out=print, apply=True):
+    """Give one project its own context window ("auto", a token count such as
+    1000000 or "1m"), or `default` to follow default_context_window again. -> rc."""
+    clear = value == "default"
+    new = None if clear else norm_window(value)
+    if not clear and new is None:
+        out("context window must be auto, default, or %s-%s tokens (e.g. 400k, 1m)"
+            % (fmt_window(model.WINDOW_MIN), fmt_window(model.WINDOW_MAX)))
+        return 2
+    d = load_projects(cfg)
+    e = _seed_entry(cfg, d, rel)
+    if e is None:
+        out("%s has no entry in projects.json; attach a profile first" % rel)
+        return 2
+    old = e.get("context_window")
+    if old == new:
+        out("%s already %s" % (rel, "follows the default context window" if clear else "has context window " + fmt_window(new)))
+        return 0
+    if clear:
+        e.pop("context_window", None)
+    else:
+        e["context_window"] = new
+    save_projects(cfg, d)
+    log_change(cfg, rel, "context_window", fmt_window(old) if old is not None else "default",
+               fmt_window(new) if new is not None else "default")
+    out("%s: context window %s" % (rel, fmt_window(new) if new is not None else "follows the default"))
+    return do_apply(cfg, rel, only=CONTEXT_ONLY, out=out) if apply else 0
+
+
+def context_default(cfg, value, dry=False, apply=True, out=print):
+    """Set default_context_window, the window of every project without its own
+    ("auto" or a token count), or `off` so ntk stops managing it where a project
+    has no override. -> (rc, affected)."""
+    off = value == "off"
+    new = None if off else norm_window(value)
+    if not off and new is None:
+        out("default context window must be auto, off, or %s-%s tokens (e.g. 400k, 1m)"
+            % (fmt_window(model.WINDOW_MIN), fmt_window(model.WINDOW_MAX)))
+        return 2, []
+    profiles, meta = load_profiles(cfg)
+    if meta["context_window"] == new:
+        out("default context window is already %s" % ("off" if off else fmt_window(new)))
+        return 0, []
+    projects = _eff_projects(cfg)
+    rels = [r for r in projects if os.path.isdir(abs_of(cfg, r))]
+    if dry:
+        affected = _project_changes(cfg, rels, projects, profiles, meta["default_profiles"],
+                                    window_default=new, only=CONTEXT_ONLY)
+        out("would set the default context window to %s; affects %d project(s)"
+            % ("off" if off else fmt_window(new), sum(1 for a in affected if a["changes"])))
+        for a in affected:
+            if a["changes"]:
+                out("  %s: %s" % (a["path"], ", ".join(a["changes"])))
+        return 0, [a for a in affected if a["changes"] or a.get("note")]
+    old = meta["context_window"]
+    meta["context_window"] = new
+    save_profiles(cfg, profiles, meta)
+    log_change(cfg, "(default_context_window)", "context_window",
+               fmt_window(old) if old is not None else "off", fmt_window(new) if new is not None else "off")
+    out("default context window: %s" % ("off" if off else fmt_window(new)))
+    if not apply:
+        return 0, []
+    rc, ctx = 0, {"projects": projects, "lists": _cached_lists(cfg, rels), "quiet_globals": True}
+    for r in rels:
+        rc = do_apply(cfg, r, only=CONTEXT_ONLY, out=out, ctx=ctx) or rc
+    return rc, []
+
+
 # --------------------------------------------------------------------- prune
 def prune(cfg, dry=False, force=False, out=print):
     """Forget folders that no longer exist: projects.json entries (recorded, so
@@ -957,6 +1073,10 @@ def check_path(path, hook=False):
         bits.append("%d connector(s) to turn off" % len(c_off))
     if c_on:
         bits.append("%d connector(s) to turn on" % len(c_on))
+    want_cw, _ = resolve_window(meta["context_window"], entry)
+    if want_cw is not None and "context_window" in st and st["context_window"] != want_cw:
+        bits.append("context window %s, profiles want %s" % (
+            fmt_window(st["context_window"]) if st["context_window"] is not None else "not set", fmt_window(want_cw)))
     label = "profiles %s" % (", ".join(des["own"]) or "none")
     if bits:
         _emit("ntk: %s (%s) differs from its profiles: %s. Run /ntk to review."
@@ -984,14 +1104,25 @@ def _profiles_cell(p, sep):
     return sep.join(p["attached"]) or "-"
 
 
+def _context_cell(p):
+    """Context window: what ntk wants (`*` = this project's own, `!` = the file
+    differs), or what the file has when ntk doesn't manage it."""
+    cw = p.get("context")
+    if not cw:
+        return "-"
+    if cw["desired"] is None:
+        return "(%s)" % fmt_window(cw["actual"]) if cw["actual"] is not None else "-"
+    return fmt_window(cw["desired"]) + ("*" if cw["source"] == "override" else "") + ("!" if cw["change"] else "")
+
+
 def render_table(state):
-    cols = ("path", "profiles", "status", "plugins on", "connectors on", "inline")
+    cols = ("path", "profiles", "status", "plugins on", "connectors on", "inline", "context")
     rows = []
     for p in state["projects"]:
         rows.append((p["path"], _profiles_cell(p, ","), p["status"],
                      ", ".join(x["id"].split("@")[0] for x in p["plugins"] if x["enabled"]) or "-",
                      ", ".join(c["name"] for c in p["connectors"] if not c["actual_off"]) or "-",
-                     str(len(p["inline_items"])) if p["inline_items"] else "-"))
+                     str(len(p["inline_items"])) if p["inline_items"] else "-", _context_cell(p)))
     w = [min(max(len(str(r[i])) for r in rows + [cols]), 56) for i in range(len(cols))]
     fmt = "  ".join("%%-%ds" % x for x in w)
     lines = [fmt % cols]
@@ -1007,14 +1138,14 @@ def md_escape(s):
 def snapshot(cfg):
     st = scan(cfg)
     lines = ["# Console", "", "Generated %s. %s: %s (%s)." % (st["generated"], L("account_short").capitalize(), st["org"]["name"] or "unknown", st["org"]["id8"] or "-"),
-             "", "| project | profiles | status | plugins on | connectors on | inline | notes |", "|---|---|---|---|---|---|---|"]
+             "", "| project | profiles | status | plugins on | connectors on | inline | context | notes |", "|---|---|---|---|---|---|---|---|"]
     for p in st["projects"]:
         lines.append("| %s |" % " | ".join(md_escape(x) for x in (
             p["path"], _profiles_cell(p, ", "), p["status"],
             ", ".join(x["id"] for x in p["plugins"] if x["enabled"]) or "-",
             ", ".join(c["name"] for c in p["connectors"] if not c["actual_off"]) or "-",
             ", ".join("%s %s %s" % (i["kind"], i["id"], i["value"]) for i in p["inline_items"]) or "-",
-            p["notes"] or "")))
+            _context_cell(p), p["notes"] or "")))
     if st["missing"]:
         lines += ["", "## Missing on this account", ""]
         for m in st["missing"]:

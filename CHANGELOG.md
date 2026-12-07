@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Context window per project.** The page and the CLI set Claude Code's auto-compact window (`autoCompactWindow`), written to each project's `.claude/settings.local.json`.
+  - `default_context_window` in `profiles.json` covers every project, and a project's `context_window` in `projects.json` overrides it. Values are `auto` or 100k to 1M tokens.
+  - On the page, a Context window strip sets the default (with a preview of the projects it changes), and a Context column picks a project's own. CLI: `ntk context <path> auto|default|<tokens>` and `ntk context --default auto|off|<tokens>`.
+  - Off until you set it: with no default and no override, ntk never touches the key, so upgrading changes nothing.
+  - A value changed by hand is drift, labelled "set outside ntk", and Apply replaces it. Turning management off removes only values ntk wrote.
+  - Worktrees inherit the window, undo covers it, and the SessionStart hook reports a mismatch. `scan --json` rows gain `context` and the state gains a top-level `context`. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in ntk's environment is reported, because it overrides every project. So are per-model windows saved by `/autocompact`: a project set to `auto` still falls back to them, while a token count overrides them.
+  - Older ntk copies drop the new keys when they save.
+
 - **Antigravity adapter.** Antigravity's MCP servers can be granted per project like connectors, and are switched off with project deny rules. Its plugins are global switches. Folders with no Antigravity project are noted, not shown as drift. `scan --json` rows gain `tool_notes`, and connectors gain `mixed`.
 - **Neutral core (P0 of the lab-agnostic plan).** Output for Claude Code users is unchanged, apart from the config-location note described below.
   - **Several adapters.** The engine drives a `Fleet` that routes each id to the adapter that owns it. `plan` and `apply` are split per adapter. A `<tool>:...` id in a profile is enforced once an adapter for that tool is installed; until then it is shown as before.

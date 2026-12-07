@@ -16,6 +16,7 @@
 - Plugin ids are `name@marketplace`, for example `engineering@anthropic-plugin-directory` or `pyright-lsp@claude-plugins-official`.
 - Connector names are written **without** the `claude.ai ` prefix: `Slack`, not `claude.ai Slack`.
 - Keys that start with `_` are comments. Keep them when you rewrite a file.
+- Keep `default_context_window` (profiles.json) and a project's `context_window` (projects.json) when you rewrite a file. The full edition uses them to set Claude Code's context window per project; this edition leaves them alone.
 
 ## projects.json
 ```json

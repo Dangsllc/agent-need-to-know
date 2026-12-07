@@ -9,7 +9,7 @@ import re
 import subprocess
 
 from ..config import atomic_write, env, log_change, read_json
-from ..model import PREFIX, _uniq, abs_of, foreign_tool, norm_conn
+from ..model import PREFIX, _uniq, abs_of, fmt_window, foreign_tool, norm_conn
 from .base import Adapter
 
 
@@ -205,6 +205,10 @@ def plan_for(row, only=None):
             acts.append({"kind": "connector", "item": c["name"],
                          "old": "off" if c["actual_off"] else "on",
                          "new": "off" if c["desired_off"] else "on", "cmd": None})
+    cw = row.get("context")
+    if cw and cw.get("change") and (not only or only[0] == "context"):
+        acts.append({"kind": "context", "item": WINDOW_KEY, "old": cw["actual"], "new": cw["desired"],
+                     "outside": not cw["ours"] and cw["actual"] is not None, "cmd": None})
     return acts
 
 
@@ -261,6 +265,122 @@ def write_disabled_servers(abspath, desired_off_names, cfg=None):
         raise RuntimeError("verification of %s failed after write" % path)
     return True
 
+# --------------------------------------------------------- context window
+# Claude Code's auto-compact window lives in the project's settings.local.json as
+# the top-level `autoCompactWindow`. Claude Code reads settings files from user to
+# local. A token count there beats the per-model values (`modelSettings.<model>.
+# autoCompactWindow`) that /autocompact saves in the user settings. "auto" does
+# not: Claude Code then still uses such a per-model value (checked against Claude
+# Code 2.1.337), so read_context_window reports them for the engine to warn about.
+# The CLAUDE_CODE_AUTO_COMPACT_WINDOW environment variable beats everything
+# (reported by the engine, never written).
+WINDOW_KEY = "autoCompactWindow"
+WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+
+def local_settings_path(abspath):
+    return os.path.join(abspath, ".claude", "settings.local.json")
+
+
+def _owned_path(cfg):
+    return os.path.join(cfg.data_dir, "context-owned.json")
+
+
+def load_window_owned(cfg):
+    """{abs project path: the value ntk last wrote}. A value found in a file that
+    differs from this was set outside ntk."""
+    d = read_json(_owned_path(cfg), {})
+    return d if isinstance(d, dict) else {}
+
+
+def _save_window_owned(cfg, d):
+    atomic_write(_owned_path(cfg), json.dumps(d, indent=2, sort_keys=True) + "\n")
+
+
+def file_window(abspath):
+    """The autoCompactWindow in the project's settings.local.json, or None."""
+    d = read_json(local_settings_path(abspath), {})
+    return d.get(WINDOW_KEY) if isinstance(d, dict) else None
+
+
+def backup_local_settings(cfg, abspath):
+    src = local_settings_path(abspath)
+    if not os.path.exists(src):
+        return None
+    bdir = os.path.join(cfg.data_dir, "backups")
+    os.makedirs(bdir, exist_ok=True)
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.relpath(abspath, cfg.root) if abspath.startswith(cfg.root) else abspath)
+    dst = os.path.join(bdir, "settings.local.%s.%s" % (slug.strip("_") or "root", datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
+    with open(src, "rb") as f, open(dst, "wb") as g:
+        g.write(f.read())
+    os.chmod(dst, 0o600)
+    old = sorted(glob.glob(os.path.join(bdir, "settings.local.*")), key=os.path.getmtime)
+    for o in old[:-50]:
+        try:
+            os.unlink(o)
+        except OSError:
+            pass
+    return dst
+
+
+def write_context_window(cfg, abspath, value):
+    """Set (value "auto" or int) or remove (value None) autoCompactWindow in the
+    project's settings.local.json, keeping every other key and the file's indent.
+    Backed up first, atomic, verified; records what ntk wrote. -> True if changed."""
+    path = local_settings_path(abspath)
+    text = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    data = json.loads(text) if text.strip() else {}
+    if not isinstance(data, dict):
+        raise RuntimeError("%s is not a JSON object" % path)
+    if data.get(WINDOW_KEY) == value and (value is not None or WINDOW_KEY not in data):
+        return False
+    backup_local_settings(cfg, abspath)
+    if value is None:
+        data.pop(WINDOW_KEY, None)
+    else:
+        data[WINDOW_KEY] = value
+    indent = detect_indent(text) if text.strip() else 2
+    body = json.dumps(data, indent=indent, ensure_ascii=False)
+    if not text or text.endswith("\n"):
+        body += "\n"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    atomic_write(path, body)
+    if file_window(abspath) != value:
+        raise RuntimeError("verification of %s failed after write" % path)
+    owned = load_window_owned(cfg)
+    key = os.path.realpath(abspath)
+    if value is None:
+        owned.pop(key, None)
+    else:
+        owned[key] = value
+    _save_window_owned(cfg, owned)
+    return True
+
+
+def per_model_windows(abspath):
+    """{model: window} from modelSettings.*.autoCompactWindow in the user
+    settings and the project's settings.json (later wins). These are what an
+    "auto" project value falls back to."""
+    out = {}
+    for p in (user_settings_path(), os.path.join(abspath, ".claude", "settings.json")):
+        d = read_json(p, {}) or {}
+        ms = d.get("modelSettings") if isinstance(d, dict) else None
+        for m, v in (ms.items() if isinstance(ms, dict) else ()):
+            if isinstance(v, dict) and v.get(WINDOW_KEY) is not None:
+                out[m] = v[WINDOW_KEY]
+    return out
+
+
+def read_context_window(cfg, abspath):
+    v = file_window(abspath)
+    mine = load_window_owned(cfg).get(os.path.realpath(abspath))
+    return {"value": v, "ours": v is not None and v == mine, "env": os.environ.get(WINDOW_ENV) or None,
+            "per_model": per_model_windows(abspath)}
+
+
 def _enable_after_install(ap, pid, out):
     try:
         run(["claude", "plugin", "enable", pid, "--scope", "local"], ap, 60)
@@ -299,7 +419,25 @@ def execute_acts(cfg, rel, row, acts, only, ctx, out):
         for a in conn_changes:
             log_change(cfg, rel, "connector:" + a["item"], a["old"], a["new"])
             out("%s: connector %s %s -> %s" % (rel, a["item"], a["old"], a["new"]))
+    # after the plugin commands: the CLI writes the same settings.local.json, and
+    # write_context_window re-reads it
+    for a in acts:
+        if a["kind"] != "context":
+            continue
+        try:
+            write_context_window(cfg, ap, a["new"])
+        except Exception as e:
+            out("FAILED context window for %s: %s" % (rel, e))
+            rc = 1
+            continue
+        old, new = _wfmt(a["old"]), _wfmt(a["new"])
+        log_change(cfg, rel, "context:" + WINDOW_KEY, old, new)
+        out("%s: context window %s -> %s%s" % (rel, old, new, " (was set outside ntk)" if a.get("outside") else ""))
     return rc
+
+
+def _wfmt(v):
+    return "unset" if v is None else fmt_window(v)
 
 
 def stale_entries(cj, root):
@@ -402,7 +540,13 @@ class ClaudeCodeAdapter(Adapter):
 
     def read_project(self, path):
         cj = load_claude_json()
-        return {"connectors_off": actual_connectors_off(cj, path), "plugins_enabled": file_enabled_plugins(path)}
+        return {"connectors_off": actual_connectors_off(cj, path), "plugins_enabled": file_enabled_plugins(path),
+                "context_window": file_window(path)}
+
+    supports_context_window = True
+
+    def read_context_window(self, cfg, path):
+        return read_context_window(cfg, path)
 
     def list_available(self, root):
         return fetch_connectors(root)
