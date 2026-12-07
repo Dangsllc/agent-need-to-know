@@ -197,11 +197,27 @@ class TestDefaultAndOverride(ContextEnv):
         table = engine.render_table(st)
         self.assertIn("context", table.splitlines()[0])
         self.assertIn("1M*", table)
-        self.assertEqual(st["context"], {"supported": True, "default": "auto", "env": None})
+        self.assertEqual(st["context"], {"supported": True, "default": "auto", "env": None, "auto_overridden_by": {}})
 
     def test_env_override_reported(self):
         os.environ["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = "500000"
         self.assertEqual(engine.scan(self.cfg)["context"]["env"], "500000")
+
+    def test_auto_falls_back_to_autocompact_per_model_values(self):
+        # Claude Code: a local "auto" still uses modelSettings.<m>.autoCompactWindow
+        # from the user settings; a token count beats it
+        jdump({"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 200000, "effortLevel": "high"},
+                                 "claude-sonnet-5-5": {"effortLevel": "medium"}}},
+              os.path.join(self.t, "user-settings.json"))
+        quiet(engine.context_default, self.cfg, "auto")
+        st = engine.scan(self.cfg)
+        self.assertEqual(st["context"]["auto_overridden_by"], {"claude-opus-5-5": 200000})
+        quiet(engine.set_context_window, self.cfg, "app", "1m")
+        rows = {r["path"]: r for r in engine.scan(self.cfg)["projects"]}
+        self.assertEqual(rows["app"]["context"]["auto_overridden_by"], {})
+        self.assertEqual(rows["other"]["context"]["auto_overridden_by"], {"claude-opus-5-5": 200000})
+        quiet(engine.context_default, self.cfg, "400k")
+        self.assertEqual(engine.scan(self.cfg)["context"]["auto_overridden_by"], {})
 
 
 class TestContextServer(_ServerBase):

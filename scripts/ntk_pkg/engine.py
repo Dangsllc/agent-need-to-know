@@ -109,8 +109,11 @@ def _context(cfg, ap, entry, window_default, gone):
     want, src = resolve_window(window_default, entry)
     actual, ours = cur.get("value"), bool(cur.get("ours"))
     change = (actual != want) if want is not None else ours
+    per_model = cur.get("per_model") or {}
     return {"desired": want, "source": src, "actual": actual, "ours": ours, "change": change,
-            "env": cur.get("env")}
+            "env": cur.get("env"),
+            # "auto" falls back to these per-model windows (saved by /autocompact)
+            "auto_overridden_by": per_model if want == "auto" and per_model else {}}
 
 
 def evaluate(cfg, rel, entry, profiles, defaults, cj, plugin_list, connectors_avail, costs, aw=None,
@@ -523,7 +526,10 @@ def scan(cfg, fresh=False):
         "account_wide": account_wide_summary(rows, aw, meta["account_wide_policy"]),
         "account_wide_policy": meta["account_wide_policy"],
         "context": {"supported": bool(A().supports_context_window), "default": meta["context_window"],
-                    "env": next((r["context"]["env"] for r in rows if r.get("context") and r["context"].get("env")), None)},
+                    "env": next((r["context"]["env"] for r in rows if r.get("context") and r["context"].get("env")), None),
+                    "auto_overridden_by": next((r["context"]["auto_overridden_by"] for r in rows
+                                                if r.get("context") and r["context"].get("auto_overridden_by")
+                                                and r["status"] not in ("new", "gone")), {})},
         "changelog": history.change_log(cfg, 300),
         "capabilities": lifecycle.caps_view(caps, rows, profiles, oi, seen_ids),
         "warnings": list(model.WARNINGS), "notes": legacy_notes(),

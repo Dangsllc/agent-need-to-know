@@ -268,10 +268,12 @@ def write_disabled_servers(abspath, desired_off_names, cfg=None):
 # --------------------------------------------------------- context window
 # Claude Code's auto-compact window lives in the project's settings.local.json as
 # the top-level `autoCompactWindow`. Claude Code reads settings files from user to
-# local; a file that sets the top-level key replaces both the default and every
-# per-model value from earlier files, so the project's value beats what
-# /autocompact saves in the user settings. Only the CLAUDE_CODE_AUTO_COMPACT_WINDOW
-# environment variable beats it (reported by the engine, never written).
+# local. A token count there beats the per-model values (`modelSettings.<model>.
+# autoCompactWindow`) that /autocompact saves in the user settings. "auto" does
+# not: Claude Code then still uses such a per-model value (checked against Claude
+# Code 2.1.337), so read_context_window reports them for the engine to warn about.
+# The CLAUDE_CODE_AUTO_COMPACT_WINDOW environment variable beats everything
+# (reported by the engine, never written).
 WINDOW_KEY = "autoCompactWindow"
 WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
@@ -358,10 +360,25 @@ def write_context_window(cfg, abspath, value):
     return True
 
 
+def per_model_windows(abspath):
+    """{model: window} from modelSettings.*.autoCompactWindow in the user
+    settings and the project's settings.json (later wins). These are what an
+    "auto" project value falls back to."""
+    out = {}
+    for p in (user_settings_path(), os.path.join(abspath, ".claude", "settings.json")):
+        d = read_json(p, {}) or {}
+        ms = d.get("modelSettings") if isinstance(d, dict) else None
+        for m, v in (ms.items() if isinstance(ms, dict) else ()):
+            if isinstance(v, dict) and v.get(WINDOW_KEY) is not None:
+                out[m] = v[WINDOW_KEY]
+    return out
+
+
 def read_context_window(cfg, abspath):
     v = file_window(abspath)
     mine = load_window_owned(cfg).get(os.path.realpath(abspath))
-    return {"value": v, "ours": v is not None and v == mine, "env": os.environ.get(WINDOW_ENV) or None}
+    return {"value": v, "ours": v is not None and v == mine, "env": os.environ.get(WINDOW_ENV) or None,
+            "per_model": per_model_windows(abspath)}
 
 
 def _enable_after_install(ap, pid, out):

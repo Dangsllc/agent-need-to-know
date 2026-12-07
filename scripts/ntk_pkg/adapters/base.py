@@ -88,7 +88,9 @@ class Adapter(object):
 
     def read_context_window(self, cfg, path):
         """File-only. {"value": "auto" | int | None (not set), "ours": bool (the
-        value is the one ntk last wrote)}, or None when this tool has no such setting."""
+        value is the one ntk last wrote), "env": an environment override or None,
+        "per_model": {model: window} that an "auto" value falls back to}, or None
+        when this tool has no such setting."""
         return None
 
     def connectors_off(self, state, path):

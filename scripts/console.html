@@ -321,7 +321,8 @@ function ctxCell(p){
   });
   td.appendChild(sel);
   var note;
-  if(cw.change && cw.desired!=null) note = el("span","sub warn", "file: "+fmtW(cw.actual)+(cw.actual!=null && !cw.ours ? " (set outside ntk)" : "")+"; Apply sets "+fmtW(cw.desired));
+  if(cw.auto_overridden_by && Object.keys(cw.auto_overridden_by).length && !cw.change) note = el("span","sub warn","Auto falls back to /autocompact's saved window: "+Object.keys(cw.auto_overridden_by).map(function(m){ return fmtW(cw.auto_overridden_by[m]); }).join(", "));
+  else if(cw.change && cw.desired!=null) note = el("span","sub warn", "file: "+fmtW(cw.actual)+(cw.actual!=null && !cw.ours ? " (set outside ntk)" : "")+"; Apply sets "+fmtW(cw.desired));
   else if(cw.change) note = el("span","sub warn", "file: "+fmtW(cw.actual)+" (set by ntk, no longer managed; Apply removes it)");
   else if(cw.desired==null && cw.actual!=null) note = el("span","sub", "file: "+fmtW(cw.actual)+" (not managed)");
   if(note) td.appendChild(note);
@@ -355,6 +356,8 @@ function ctxPanel(){
     : " default for every project; "+own+" project"+(own===1?" has":"s have")+" its own (pick it in the Context column)."+(drift ? " "+drift+" to apply." : "")));
   pn.appendChild(bar);
   if(C.env) pn.appendChild(el("div","hint warn","CLAUDE_CODE_AUTO_COMPACT_WINDOW="+C.env+" is set in ntk's environment; where sessions inherit it, it overrides every project's setting."));
+  var ao = C.auto_overridden_by || {}, aok = Object.keys(ao);
+  if(aok.length) pn.appendChild(el("div","hint warn","Projects set to Auto still use the per-model window /autocompact saved ("+aok.map(function(m){ return m+": "+fmtW(ao[m]); }).join(", ")+"). Pick a token count here to override it, or remove those values from modelSettings in your "+W("brand")+" settings."));
   if(ctxPending){
     var pe = ctxPending;
     pn.appendChild(confirmUI("Set the default context window to "+(pe.value==="off"?"not managed":fmtW(pe.value))+".", pe.affected, "ctxdefault", pe.ok,

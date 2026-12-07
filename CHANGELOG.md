@@ -7,7 +7,7 @@
   - On the page, a Context window strip sets the default (with a preview of the projects it changes), and a Context column picks a project's own. CLI: `ntk context <path> auto|default|<tokens>` and `ntk context --default auto|off|<tokens>`.
   - Off until you set it: with no default and no override, ntk never touches the key, so upgrading changes nothing.
   - A value changed by hand is drift, labelled "set outside ntk", and Apply replaces it. Turning management off removes only values ntk wrote.
-  - Worktrees inherit the window, undo covers it, and the SessionStart hook reports a mismatch. `scan --json` rows gain `context` and the state gains a top-level `context`. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in ntk's environment is reported, because it overrides every project.
+  - Worktrees inherit the window, undo covers it, and the SessionStart hook reports a mismatch. `scan --json` rows gain `context` and the state gains a top-level `context`. `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in ntk's environment is reported, because it overrides every project. So are per-model windows saved by `/autocompact`: a project set to `auto` still falls back to them, while a token count overrides them.
   - Older ntk copies drop the new keys when they save.
 
 - **Antigravity adapter.** Antigravity's MCP servers can be granted per project like connectors, and are switched off with project deny rules. Its plugins are global switches. Folders with no Antigravity project are noted, not shown as drift. `scan --json` rows gain `tool_notes`, and connectors gain `mixed`.

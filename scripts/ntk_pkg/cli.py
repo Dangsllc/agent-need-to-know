@@ -226,6 +226,14 @@ def _run(ap, args, cfg):
                 if g["status"] == "split":
                     msg = msg % (len(g["wanted_by"]), len(g["not_wanted_by"]))
                 print("global: %s %s" % (g["id"], msg))
+        cx = st.get("context") or {}
+        if cx.get("env"):
+            print("context: CLAUDE_CODE_AUTO_COMPACT_WINDOW=%s is set; where sessions inherit it, it overrides "
+                  "every project's context window" % cx["env"])
+        if cx.get("auto_overridden_by"):
+            print("context: projects set to auto still use %s saved by /autocompact; set a token count in ntk "
+                  "to override it, or remove those values from modelSettings"
+                  % ", ".join("%s=%s" % kv for kv in sorted(cx["auto_overridden_by"].items())))
         for n in st.get("notes", []):
             print("note: " + n)
         prim = adapters.primary().name
