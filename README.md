@@ -66,6 +66,7 @@ ntk follows the pattern used for managing permissions in cloud environments.
 - **Inline exceptions** (`inline`: `plugins_on`, `plugins_off`, `connectors_on`, `connectors_off`) are for one-offs. The page flags them and `scan` counts them. Prefer a profile. An inline `off` is a deny and wins; an inline `on` cannot override a profile deny.
 - **Which folders count.** Every visible top-level folder is a project. A subfolder counts on its own only when it has its own `.claude/` (or `.git` under an unassigned parent); otherwise it inherits its parent. A linked git worktree with no entry of its own uses the entry of the checkout it was made from, shown as `worktree of <path>`; attaching or detaching a profile there gives it its own entry, starting from the inherited one.
 - `recommended` lists profiles the page offers as one-click suggestions.
+- **Context window.** `default_context_window` in `profiles.json` sets Claude Code's auto-compact window for every project, and a project's own `context_window` in `projects.json` overrides it. A value is `"auto"` (Claude Code picks the window tuned for the model) or a token count from 100000 to 1000000. ntk writes it as `autoCompactWindow` in the project's `.claude/settings.local.json`. That file's value beats per-model values `/autocompact` saves in the user settings; only the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` environment variable beats it, and the page warns when ntk sees that variable. With no default, ntk manages the window only in projects that have their own. A value set outside ntk shows as drift, and Apply replaces it. When ntk stops managing a project, it removes only a value it wrote itself. New sessions pick up the window; restart a running session to pick up a change.
 - Statuses: `ok`; `drift` (actual differs from desired); `missing` (a wanted plugin is not present, with a hint); `error` (plugin list failed, or an unknown profile is attached); `new` (no entry); `gone` (folder removed).
 
 ## Data files and the id contract
@@ -118,6 +119,8 @@ All run as `python3 scripts/ntk.py <command>` (or `ntk <command>` once the launc
 | `history [-v]` | List recorded changes, newest first; `-v` adds the switches each one made |
 | `undo [id] [--only] [--dry-run]` | Undo the last change (or go back to before `<id>`, reverting everything after it), then apply every project. `--only` undoes just `<id>` and keeps later changes (refused if a later change touched the same thing). An undo is recorded too, so it can be undone |
 | `prune [--dry-run] [--force]` | Forget folders that no longer exist: removes their `projects.json` entries (undoable with `undo`), their `~/.claude.json` project entries (backed up first) and Antigravity projects whose folders are all gone (each file moved to `data_dir/backups/antigravity/`; skipped while the app is open unless `--force`) |
+| `context <path> auto\|default\|<tokens> [--no-apply]` | Give a project its own context window (`400k`, `1m`, `250000`, `auto`), or `default` to follow the default again, then apply it |
+| `context --default auto\|off\|<tokens> [--dry-run] [--no-apply]` | Set the context window of every project without its own, then apply it everywhere. `off` stops managing it there |
 | `snapshot` | Write `CONSOLE.md` and a read-only `CONSOLE.html` to `data_dir` |
 | `serve [--port 8765] [--no-open]` | The local page (Projects, Profiles, Capabilities tabs) |
 
@@ -131,7 +134,7 @@ Missing plugins that come from a marketplace are installed with `claude plugin i
 
 ## The page
 
-`/ntk` serves a page on `127.0.0.1:8765` with three tabs. **Projects**: every folder, its status, and switches for each plugin and connector with the reason behind each one. **Profiles**: edit grants and denies, preview which projects a change touches before saving. **Capabilities**: the inbox of new and gone items. See [docs/overview.html](docs/overview.html) for pictures.
+`/ntk` serves a page on `127.0.0.1:8765` with three tabs. **Projects**: every folder, its status, and switches for each plugin and connector with the reason behind each one. A Context window strip at the top sets the default for every project, and each project's Context column can pick its own. **Profiles**: edit grants and denies, preview which projects a change touches before saving. **Capabilities**: the inbox of new and gone items. See [docs/overview.html](docs/overview.html) for pictures.
 
 ## Safety and security
 
@@ -151,6 +154,7 @@ Missing plugins that come from a marketplace are installed with `claude plugin i
 
 ntk leaves the settings it applied in place, which is what you want if you are only removing the tool. To hand a project back to Claude Code's defaults, undo these by hand:
 
+- **Context window.** Run `ntk context --default off` and set each project's window back to `default`; ntk then removes the `autoCompactWindow` values it wrote. Or delete that key from each project's `.claude/settings.local.json`.
 - **Plugins.** Each project's `.claude/settings.local.json` has `enabledPlugins` entries written by `claude plugin enable|disable|install --scope local`. Delete the ones you do not want, or run `claude plugin uninstall <id> --scope local` in that folder.
 - **Connectors.** `~/.claude.json` has, under `projects` > your folder, a `disabledMcpServers` list. Remove the entries that start with `claude.ai ` (with Claude Code closed), or re-enable each connector from `/mcp`. A copy of the file from before ntk's last change is in `data_dir/backups`.
 

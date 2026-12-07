@@ -113,6 +113,59 @@ def norm_conn(name):
     return name[len(PREFIX):] if name.startswith(PREFIX) else name
 
 
+# ------------------------------------------------------------ context window
+# Claude Code's auto-compact window (its `autoCompactWindow` setting): "auto" lets
+# Claude Code pick the window tuned for the model; a number is a token count.
+WINDOW_MIN, WINDOW_MAX = 100000, 1000000
+WINDOW_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*([km]?)$")
+
+
+def norm_window(v):
+    """A context window as ntk stores it: "auto" or an int token count between
+    WINDOW_MIN and WINDOW_MAX. Accepts ints and strings like "400k", "1m",
+    "400000". -> the value, or None when it isn't one."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        n = v
+    elif isinstance(v, str):
+        s = v.strip().lower()
+        if s == "auto":
+            return "auto"
+        m = WINDOW_RE.match(s)
+        if not m:
+            return None
+        n = int(round(float(m.group(1)) * {"": 1, "k": 1000, "m": 1000000}[m.group(2)]))
+    else:
+        return None
+    return n if WINDOW_MIN <= n <= WINDOW_MAX else None
+
+
+def fmt_window(v):
+    """"auto", "1M", "400k", or "-" for not managed."""
+    if v is None:
+        return "-"
+    if v == "auto" or not isinstance(v, int):
+        return str(v)
+    if v % 1000000 == 0:
+        return "%dM" % (v // 1000000)
+    if v % 1000 == 0:
+        return "%dk" % (v // 1000)
+    return str(v)
+
+
+def resolve_window(default, entry):
+    """(window, source) for a project. source is "override" (the project's own
+    context_window), "default" (default_context_window) or None when ntk doesn't
+    manage the window for it (no override and no default)."""
+    own = (entry or {}).get("context_window")
+    if own is not None:
+        return own, "override"
+    if default is not None:
+        return default, "default"
+    return None, None
+
+
 # ------------------------------------------------------------ profiles file
 def _norm_profile(raw, name):
     """One profile in v2 shape. v1 `extends` is flattened (ancestors first), v1
@@ -159,7 +212,9 @@ AW_POLICIES = ("ask", "contain", "allow")
 
 def load_profiles(cfg):
     """(profiles, meta). profiles: {name: v2 profile}. meta: default_profiles,
-    plugin_accounts (keys starting with _ dropped) and the raw top-level dict."""
+    plugin_accounts (keys starting with _ dropped), account_wide_policy,
+    context_window (default_context_window, None when unset: ntk then manages
+    the window only in projects that override it) and the raw top-level dict."""
     d = read_versioned(cfg.profiles_path, {})
     d = d if isinstance(d, dict) else {}
     raw = d.get("profiles") if isinstance(d.get("profiles"), dict) else {}
@@ -169,6 +224,7 @@ def load_profiles(cfg):
     meta = {"default_profiles": _uniq(_strs(d.get("default_profiles"))),
             "plugin_accounts": {k: v for k, v in acc.items() if not k.startswith("_")},
             "account_wide_policy": d.get("account_wide_policy") if d.get("account_wide_policy") in AW_POLICIES else "ask",
+            "context_window": norm_window(d.get("default_context_window")),
             "raw": d}
     return profiles, meta
 
@@ -178,6 +234,10 @@ def save_profiles(cfg, profiles, meta):
     out["default_profiles"] = list(meta["default_profiles"])
     if meta.get("account_wide_policy", "ask") != "ask" or "account_wide_policy" in out:
         out["account_wide_policy"] = meta.get("account_wide_policy", "ask")
+    if meta.get("context_window") is not None:
+        out["default_context_window"] = meta["context_window"]
+    else:
+        out.pop("default_context_window", None)
     out["profiles"] = {n: _ser_profile(p) for n, p in profiles.items()}
     write_versioned(cfg.profiles_path, out)
     meta["raw"] = out
@@ -200,8 +260,12 @@ def norm_entry(e):
         vals = _uniq(vals)
         if vals:
             inline[k] = vals
-    return {"profiles": _uniq(profs), "recommended": _uniq(_strs(e.get("recommended"))),
-            "inline": inline, "notes": e.get("notes") if isinstance(e.get("notes"), str) else ""}
+    out = {"profiles": _uniq(profs), "recommended": _uniq(_strs(e.get("recommended"))),
+           "inline": inline, "notes": e.get("notes") if isinstance(e.get("notes"), str) else ""}
+    cw = norm_window(e.get("context_window"))
+    if cw is not None:
+        out["context_window"] = cw
+    return out
 
 
 def ser_entry(e):
@@ -211,6 +275,8 @@ def ser_entry(e):
     inline = {k: list(e["inline"][k]) for k in INLINE_KEYS if e.get("inline", {}).get(k)}
     if inline:
         out["inline"] = inline
+    if e.get("context_window") is not None:
+        out["context_window"] = e["context_window"]
     if e.get("notes"):
         out["notes"] = e["notes"]
     return out

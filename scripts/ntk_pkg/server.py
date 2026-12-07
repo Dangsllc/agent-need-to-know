@@ -8,11 +8,11 @@ import threading
 import webbrowser
 from urllib.parse import parse_qs, urlparse
 
-from .engine import (account_wide_decide, set_account_wide_policy, undo_change, apply_all, do_apply, do_attach, do_inline, load_page, profile_default, profile_edit,
-                     profile_new, scan)
+from .engine import (account_wide_decide, set_account_wide_policy, undo_change, apply_all, context_default, do_apply, do_attach,
+                     do_inline, load_page, profile_default, profile_edit, profile_new, scan, set_context_window)
 from .lifecycle import capability_adopt, capability_ignore, capability_retire
 from . import history
-from .model import NAME_RE, SchemaTooNew, abs_of, assert_writable, load_projects
+from .model import NAME_RE, SchemaTooNew, abs_of, assert_writable, load_projects, norm_window
 
 
 # --------------------------------------------------------------------- serve
@@ -51,6 +51,18 @@ def handle_post(cfg, path, body, msgs):
         if rel is None:
             return _bad()
         return 200, {"rc": do_apply(cfg, rel, out=msgs.append)}
+    if path == "/api/context":
+        rel, v = proj(), body.get("value")
+        if rel is None or not (v == "default" or norm_window(v) is not None):
+            return _bad()
+        return 200, {"rc": set_context_window(cfg, rel, v, out=msgs.append)}
+    if path == "/api/context-default":
+        v = body.get("value")
+        if not (v == "off" or norm_window(v) is not None):
+            return _bad()
+        dry = bool(body.get("dry_run"))
+        rc, affected = context_default(cfg, v, dry=dry, out=msgs.append)
+        return 200, dict({"rc": rc}, **({"affected": affected} if dry else {}))
     if path == "/api/profile-default":
         if not S(body.get("name")) or body.get("op") not in ("add", "remove"):
             return _bad()
@@ -104,7 +116,8 @@ def _label(path, body):
     """`ntk history` label for a console action, in the CLI's words."""
     name = path.rsplit("/", 1)[-1]
     keys = ("action", "op", "name", "path", "profile", "kind", "id", "value", "choice", "account_wide")
-    vals = [str(body[k]) for k in keys if isinstance(body.get(k), str) and body.get(k)]
+    vals = [str(body[k]) for k in keys if isinstance(body.get(k), (str, int)) and not isinstance(body.get(k), bool)
+            and body.get(k) != ""]
     if isinstance(body.get("profiles"), list):
         vals.append(",".join(str(x) for x in body["profiles"]))
     return " ".join([name] + vals) + " (console)"

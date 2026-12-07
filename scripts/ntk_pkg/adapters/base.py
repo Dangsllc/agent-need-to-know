@@ -10,7 +10,7 @@ Terms
 - project path: absolute folder path.
 - state: an opaque dict from load_state(); the core only hands it back to the adapter.
 - row: one evaluated project (see engine.evaluate): desired vs actual per plugin and connector.
-- act: a planned change, {"kind": "plugin"|"connector"|"report", "item", "old", "new", "cmd"}.
+- act: a planned change, {"kind": "plugin"|"connector"|"context"|"report", "item", "old", "new", "cmd"}.
 - ctx: a per-run dict the adapter may use to remember things (for example "backed_up").
 """
 
@@ -81,6 +81,15 @@ class Adapter(object):
     def load_state(self):
         """Opaque snapshot of the tool's global state, read once per scan."""
         return {}
+
+    # context window: only the first adapter is asked (Claude Code's
+    # autoCompactWindow); a tool without one keeps these defaults
+    supports_context_window = False
+
+    def read_context_window(self, cfg, path):
+        """File-only. {"value": "auto" | int | None (not set), "ours": bool (the
+        value is the one ntk last wrote)}, or None when this tool has no such setting."""
+        return None
 
     def connectors_off(self, state, path):
         """Connector names switched off for `path` according to `state`; None when

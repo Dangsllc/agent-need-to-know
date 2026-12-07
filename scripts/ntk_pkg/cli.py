@@ -6,8 +6,9 @@ import sys
 
 from . import adapters, history, model
 from .config import config_path, load_config
-from .engine import (L, account_wide_decide, set_account_wide_policy, undo_change, apply_all, check_path, do_apply, do_attach, do_inline, profile_default,
-                     profile_delete, profile_edit, profile_new, prune, render_table, scan, snapshot)
+from .engine import (L, account_wide_decide, set_account_wide_policy, undo_change, apply_all, check_path, context_default, do_apply,
+                     do_attach, do_inline, profile_default, profile_delete, profile_edit, profile_new, prune, render_table,
+                     scan, set_context_window, snapshot)
 from .lifecycle import (capability_adopt, capability_ignore, capability_retire, list_caps,
                         show_inbox)
 from .model import SchemaTooNew
@@ -83,6 +84,13 @@ def build_parser():
     i.add_argument("ident")
     i.add_argument("value", choices=["on", "off", "clear"])
     i.add_argument("--no-apply", action="store_true")
+    cx = sub.add_parser("context", help="context <path> auto|default|<tokens>, or context --default auto|off|<tokens>")
+    cx.add_argument("relpath", nargs="?", help="project; omit with --default")
+    cx.add_argument("value", nargs="?", help="auto, default (follow the default), or tokens such as 400k, 1m, 200000")
+    cx.add_argument("--default", dest="set_default", metavar="VALUE",
+                    help="the window of every project without its own: auto, off, or tokens")
+    cx.add_argument("--dry-run", action="store_true")
+    cx.add_argument("--no-apply", action="store_true")
     sub.add_parser("snapshot")
     sub.add_parser("config-path", help="print where ntk reads (or would create) config.json")
     aw = sub.add_parser("account-wide", help="decide about a plugin switched on for the whole account")
@@ -262,6 +270,16 @@ def _run(ap, args, cfg):
         return set_account_wide_policy(cfg, args.value)
     if args.cmd == "inline":
         return do_inline(cfg, args.relpath, args.kind, args.ident, args.value, apply=not args.no_apply)
+    if args.cmd == "context":
+        if args.set_default is not None:
+            if args.relpath or args.value:
+                ap.error("context --default takes no path")
+            return context_default(cfg, args.set_default, dry=args.dry_run, apply=not args.no_apply)[0]
+        if not args.relpath or not args.value:
+            ap.error("context needs <path> <value>, or --default <value>")
+        if args.dry_run:
+            ap.error("--dry-run is for --default; a project's own window shows in `ntk apply <path> --dry-run`")
+        return set_context_window(cfg, args.relpath, args.value, apply=not args.no_apply)
     if args.cmd == "snapshot":
         snapshot(cfg)
         print("saved %s and %s" % (os.path.join(cfg.data_dir, "CONSOLE.md"), os.path.join(cfg.data_dir, "CONSOLE.html")))

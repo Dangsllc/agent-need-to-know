@@ -86,11 +86,12 @@ All live in `data_dir` (from `config.json` in `$XDG_CONFIG_HOME/ntk/` (default `
 
 | File | Holds |
 |---|---|
-| `profiles.json` | `default_profiles`, `plugin_accounts` (hints for the page), `profiles` (`plugins`, `connectors`, `deny_plugins`, `deny_connectors`, `group`, `description`) |
-| `projects.json` | `projects`: path relative to `root` -> `profiles`, `recommended`, `inline`, `notes` |
+| `profiles.json` | `default_profiles`, `plugin_accounts` (hints for the page), `default_context_window` (optional), `profiles` (`plugins`, `connectors`, `deny_plugins`, `deny_connectors`, `group`, `description`) |
+| `projects.json` | `projects`: path relative to `root` -> `profiles`, `recommended`, `inline`, `notes`, `context_window` (optional) |
 | `capabilities.json` | the registry: id -> kind, status (`new`, `active`, `ignored`, `retired`, `gone`), first and last seen |
 | `.ntk-cache.json`, `plugin_costs.json` | scan cache (an old `.devconsole-cache.json` is still read); optional token costs per plugin |
-| `ntk.log` (an existing `devconsole.log` keeps being appended to), `backups/`, `CONSOLE.md`, `CONSOLE.html` | change log, copies of `~/.claude.json`, generated snapshots |
+| `ntk.log` (an existing `devconsole.log` keeps being appended to), `backups/`, `CONSOLE.md`, `CONSOLE.html` | change log, copies of `~/.claude.json` and of projects' `settings.local.json`, generated snapshots |
+| `context-owned.json` | the context window ntk last wrote per project, so a value set by hand shows as "set outside ntk" and is never removed |
 
 Contract:
 
