@@ -1,6 +1,6 @@
 # Agent Need-to-Know
 
-Agent Need-to-Know (`ntk`) is privacy and least-privilege control for the plugins and connectors your AI agent sessions load. Today it manages Claude Code; adapters for other agent CLIs are planned (see [Roadmap](#roadmap)).
+Agent Need-to-Know (`ntk`) is privacy and least-privilege control for the plugins and connectors your AI agent sessions load. Today it manages Claude Code and, when it is installed, Google's Antigravity; adapters for other agent CLIs are planned (see [Roadmap](#roadmap)).
 
 You describe small profiles ("lang-python", "secure-code"), attach a few to each project folder, and ntk makes Claude's real settings match. Connectors are **denied unless a profile grants them**, so a session in a folder only sees the tools that folder needs.
 
@@ -76,7 +76,7 @@ ntk follows the pattern used for managing permissions in cloud environments.
 - A missing `schema_version` is read as 2, so files written before the field existed keep working. Older v1 shapes (one `profile` per project, `extends`) still load; ntk always writes v2 and keeps `_about` and other `_` keys.
 - A file with a version greater than 2 was written by a newer ntk. Commands that change anything refuse (exit code 3, nothing written) and tell you to upgrade; read-only commands (`scan`, `inbox`, `snapshot`, `capability list`, the page) warn and carry on without rewriting it.
 
-**Capability ids.** A bare id means Claude Code: `name@marketplace` for plugins, the plain name for connectors. An id that starts with `<tool>:` (lowercase letters, digits and hyphens, then a colon, for example `codex:mcp:github` or `gemini:ext:foo`) is reserved for future adapters. The Claude adapter ignores such ids: it never installs or enables them, `scan` does not count them as missing, and the page shows them greyed as "not supported yet". You can store them in profiles today so a profile is ready when its adapter ships.
+**Capability ids.** A bare id means Claude Code: `name@marketplace` for plugins, the plain name for connectors. An id that starts with `<tool>:` (lowercase letters, digits and hyphens, then a colon) belongs to another agent tool. `antigravity:plugin:<name>` and `antigravity:mcp:<server>` are enforced when Antigravity is installed. Any other prefix, for example `codex:mcp:github`, is for an adapter that hasn't shipped: ntk stores it but never enforces it, `scan` does not count it as missing, and the page shows it greyed as "not supported yet". You can put such ids in profiles today so a profile is ready when its adapter ships.
 
 ## Lifecycle
 
@@ -139,8 +139,14 @@ Missing plugins that come from a marketplace are installed with `claude plugin i
 ## Safety and security
 
 - The server binds to `127.0.0.1` only, rejects any request whose `Host` header is not `127.0.0.1` or `localhost`, and requires a random per-run token (header `X-Ntk-Token`) on every write. It sends no CORS headers.
-- ntk itself opens no outbound network connections and has no telemetry. It runs `claude plugin list`, `claude mcp list` and, for changes, `claude plugin enable|disable|install --scope local`; whatever network access those commands need (listing connectors, installing from a marketplace) is Claude Code's.
-- Plugins change only through those `claude plugin` commands. Connectors change by editing the claude.ai entries of `disabledMcpServers` for that one project in `~/.claude.json`: a timestamped copy goes to `data_dir/backups` first (once per run, last 20 kept), the write is atomic, the result is re-read to verify, and every other key is preserved.
+- ntk itself opens no outbound network connections and has no telemetry. Every command it runs is listed here; whatever network access those commands need (listing connectors, installing from a marketplace) belongs to the agent tool, not to ntk.
+  - Claude Code: `claude plugin list` and `claude mcp list` to read; `claude plugin enable|disable|install --scope local` for project plugins; `claude plugin enable|disable --scope user` for global plugins and plugins on for the whole account.
+  - Antigravity, only when `~/.gemini/config` exists: `agy plugin list --json` to read and `agy plugin enable|disable` for its plugins, which are global. `prune` runs `pgrep` to check whether the Antigravity app is open.
+- Plugins change only through those commands. ntk writes three kinds of file, and for each one it takes a timestamped copy in `data_dir/backups` first, writes atomically, re-reads the result to verify it, and preserves every key it does not manage:
+  - `~/.claude.json`: only the claude.ai entries of `disabledMcpServers` for the project being applied, which is how connectors are turned off. Copied once per run, last 20 kept.
+  - `<project>/.claude/settings.local.json`: only `autoCompactWindow`, the context window. Last 50 copies kept, in `backups/settings.local.*`. ntk removes only a value it wrote itself, recorded in `data_dir/context-owned.json`.
+  - Antigravity project files (`~/.gemini/config/projects/<uuid>.json`): only the deny list at `permissionGrants.permissionGrants.deny`, where `mcp(<server>/*)` rules turn its MCP servers off for a folder. Copied once per run, last 20 per file kept, in `backups/antigravity/`. ntk removes only a rule it added itself, recorded in `data_dir/antigravity-owned.json`; a rule you wrote is never claimed or removed.
+- Antigravity's `mcp_config.json` files can hold tokens. ntk reads them only for server names; no value is kept, logged, cached or printed.
 - The launcher (`scripts/ntk`) probes `127.0.0.1` with `curl`, starts or stops its own background server (`pkill -f "ntk.py serve"` is the fallback for stop), and opens the page with `open` or `xdg-open`. `serve` opens it with Python's `webbrowser` unless `--no-open` is given.
 - Every change is appended to `data_dir/ntk.log`.
 - It never uninstalls a plugin, deletes a folder or removes a settings key it does not manage. Stale entries for folders that no longer exist are reported by `scan` and removed only when you run `prune`, which backs each file up first.
@@ -158,11 +164,11 @@ ntk leaves the settings it applied in place, which is what you want if you are o
 - **Plugins.** Each project's `.claude/settings.local.json` has `enabledPlugins` entries written by `claude plugin enable|disable|install --scope local`. Delete the ones you do not want, or run `claude plugin uninstall <id> --scope local` in that folder.
 - **Connectors.** `~/.claude.json` has, under `projects` > your folder, a `disabledMcpServers` list. Remove the entries that start with `claude.ai ` (with Claude Code closed), or re-enable each connector from `/mcp`. A copy of the file from before ntk's last change is in `data_dir/backups`.
 
-`ntk scan -v` and `ntk apply <path> --dry-run` (run before you uninstall) show what ntk currently sets for each folder. There is no `release` command: a safe reset needs to edit Claude's files, which ntk only does for the connector list it manages.
+`ntk scan -v` and `ntk apply <path> --dry-run` (run before you uninstall) show what ntk currently sets for each folder. There is no `release` command: a safe reset needs to edit the agent tools' files, which ntk only does for the values it manages (listed under [Safety and security](#safety-and-security)).
 
 ## Roadmap
 
-Adapters for Codex CLI and Gemini CLI, behind the same profiles and the `<tool>:` id prefix described above. No dates promised. The interface is in [ARCHITECTURE.md](ARCHITECTURE.md).
+An adapter for Codex CLI, behind the same profiles and the `<tool>:` id prefix described above. No dates promised. The Antigravity adapter has shipped and drives Antigravity CLI (`agy`), which Google named as the successor to Gemini CLI when it retired Gemini CLI in 2026, so no separate Gemini CLI adapter is planned. The interface is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Contributing
 
