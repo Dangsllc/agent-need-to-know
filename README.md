@@ -1,8 +1,8 @@
 # Agent Need-to-Know (directory edition)
 
-Minimum necessary, applied to AI agents. An agent session should reach the tools and data sources its task needs, and nothing more. Agent Need-to-Know sets that per project for the plugins and claude.ai connectors Claude Code loads, similar to managing permissions in cloud environments: projects are like users, profiles are like groups, and nothing is on unless a profile grants it.
+Minimum necessary, applied to AI agents. An agent session should reach the tools and data sources its task needs, and nothing more. Agent Need-to-Know sets that per project for the plugins and Claude account connectors Claude Code loads, similar to managing permissions in cloud environments: projects are like users, profiles are like groups, and nothing is on unless a profile grants it.
 
-This is the **directory edition**. It contains instructions only: two skills and one slash command. Claude does the work when you ask, and previews every change before making it. The **full edition** on GitHub adds a local console page with switches, a session-start check that flags new folders and drift, a capability inbox and a tested engine. Both editions use the same files, so you can switch at any time without migrating: https://github.com/Dangsllc/agent-need-to-know
+This is the **directory edition**. It contains instructions only: two skills and one slash command. Claude does the work when you ask, and previews every change before making it. The **full edition** on GitHub adds a local console page with switches, a check each time a session starts that flags new folders and drift, a capability inbox and a tested engine. Both editions use the same files, so you can switch at any time without migrating: https://github.com/Dangsllc/agent-need-to-know
 
 ## Why
 - **Privacy:** a connector to a mailbox, a document store or a CRM is an access path to whatever sits behind it. Profiles let a privacy program apply its access rules to agent sessions, project by project. That fits HIPAA's minimum necessary standard (45 CFR 164.502(b), 164.514(d)) and the Part 2 limit on disclosing more than a purpose needs (42 CFR 2.13(a)).
@@ -23,18 +23,18 @@ This is the **directory edition**. It contains instructions only: two skills and
 Changes take effect in the next session started in that folder.
 
 ## What it reads and changes
-Disclosed in full, because it touches your Claude Code settings:
-- **Reads:** your profiles and project list (in the data folder you choose), each project's `.claude/settings.local.json`, the `projects` section of `~/.claude.json`, and the output of `claude plugin list --json` and `claude mcp list`.
+Disclosed in full, because it changes Claude Code's own per-project switches:
+- **Reads:** your profiles and project list (in the data folder you choose), each project's local Claude Code configuration file, the `projects` section of Claude Code's per-user state file, `~/.claude.json`, and Claude Code's own lists of plugins and connectors.
 - **Changes, after showing you and getting a yes:**
-  - plugins: runs `claude plugin install`, `enable` or `disable` with `--scope local` in the project folder;
-  - connectors: sets `disabledMcpServers` for that project in `~/.claude.json`, changing only its `claude.ai ` entries, after copying the file to a timestamped backup in your data folder;
-  - your own `profiles.json`, `projects.json` and a change log, `ntk.log`.
+  - plugins: uses Claude Code's own commands to add, enable or disable a plugin at local scope, from the project folder, so the change applies to that project only;
+  - connectors: sets `disabledMcpServers` for that project in `~/.claude.json`, changing only its Claude account connector entries, after copying the file to a timestamped backup in your data folder;
+  - your own profiles file, projects file and change log, in your data folder.
 - **Never:** sends data anywhere, deletes entries or backups, or enables a plugin at user scope.
 
-It governs which plugins and connectors a session loads. It does not restrict file access, encrypt data or replace a business associate agreement. Pair it with your agent tool's own permission settings.
+It governs which plugins and connectors a session loads. It does not restrict file access, encrypt data or replace a business associate agreement. Pair it with your agent tool's own permission controls.
 
-## Uninstall
-Remove the plugin from the directory or with `/plugin`. Your profiles and backups stay in your data folder. Per-project plugin switches and connector lists stay in Claude Code's settings until you change them.
+## Removing it
+Remove the plugin from the directory or with `/plugin`. Your profiles and backups stay in your data folder. Per-project plugin switches and connector lists stay in Claude Code until you change them.
 
 ## License
 MIT

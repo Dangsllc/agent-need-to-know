@@ -45,9 +45,9 @@ Keys are paths relative to `root`, and `.` is the root itself. A subfolder belon
 Record where each item comes from (`pyright-lsp ← lang-python`) so you can explain it.
 
 ## Comparing with what is actually loaded
-- **Plugin needs enabling:** desired, installed, but `enabled` is false.
-- **Plugin needs installing:** desired, but absent from the project's plugin list.
-  - `@claude-plugins-official`, `@anthropic-plugin-directory` or another added marketplace: it can be installed at local scope, as `references/apply.md` shows.
-  - `@synced`: it comes only from a Claude account. Report it as missing on this account and don't try to install it.
+- **Plugin needs enabling:** desired and in the project's plugin list, but `enabled` is false.
+- **Plugin needs adding:** desired, but absent from the project's plugin list.
+  - `@claude-plugins-official`, `@anthropic-plugin-directory` or another added marketplace: it can be added at local scope, as `references/apply.md` shows.
+  - `@synced`: it comes only from a Claude account. Report it as missing on this account and don't try to add it.
 - **Plugin needs disabling:** enabled in this project but not desired. Skip this assistant's own plugin, `agent-need-to-know@*`.
 - **Connector drift:** the current account connector entries in `disabledMcpServers` differ from **connectors off**.

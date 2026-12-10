@@ -5,7 +5,7 @@
   "author": {"name": "Dangsllc"},
   "homepage": "https://github.com/Dangsllc/agent-need-to-know",
   "repository": "https://github.com/Dangsllc/agent-need-to-know",
-  "icon": "./assets/icon.png",
+  "icon": "./.claude-plugin/icon.png",
   "license": "MIT",
   "keywords": ["privacy", "least-privilege", "need-to-know", "plugins", "connectors", "hipaa", "profiles", "minimum-necessary"]
 }

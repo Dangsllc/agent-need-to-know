@@ -23,7 +23,7 @@ In the current folder (or the one named), find out:
 - **Stack:** the languages and frameworks in use, judged from the dependency manifests and lock files at the top of the folder (JavaScript or TypeScript and its web or mobile framework, Python), plus database migrations, infrastructure as code, Android build files, container files, an MCP server, or browser tests.
 - **Kind of folder:** application code, a website, documents and client files, research and notes, or forms and proposals.
 - **Neighbours:** which profiles do similar projects in the projects file have?
-- **What's on now:** the enabled plugins list in the project's local, uncommitted Claude Code settings file inside its `.claude` folder, and its `disabledMcpServers` in `~/.claude.json`. No entry means every connector is on.
+- **What's on now:** the enabled plugins list in the project's local, uncommitted Claude Code configuration file in its `.claude` folder (the local one, not the shared one), and its `disabledMcpServers` in `~/.claude.json`. No entry means every connector is on.
 - **The catalog:** each profile's group, description and grants.
 
 Say what you found in two or three lines before the first question.
@@ -31,7 +31,7 @@ Say what you found in two or three lines before the first question.
 ## 2. Ask only what the folder doesn't answer (one round, 1 to 4 questions)
 Choose from these, and skip any that the folder already answers:
 - **Work:** what you'll mostly do here. Use multiSelect: build and fix code; write content or site copy; client documents and contracts; prospecting and sales; research and analysis; forms and proposals.
-- **Sensitive data:** whether it touches client data, health information or credentials. If yes, attach `secure-code` to code projects if that profile exists, and don't attach mail or drive connectors unless they're needed.
+- **Sensitive data:** whether it touches client data, health information or access secrets such as keys. If yes, attach `secure-code` to code projects if that profile exists, and don't attach mail or drive connectors unless they're needed.
 - **Connectors:** which data sources this work needs. Use multiSelect, built from the connector profiles in the catalog. Default to none.
 - **Account:** which Claude account you'll mostly use here, when a chosen profile includes `@synced` plugins that only one account has.
 
