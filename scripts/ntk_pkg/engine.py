@@ -1078,15 +1078,27 @@ def check_path(path, hook=False):
         bits.append("context window %s, profiles want %s" % (
             fmt_window(st["context_window"]) if st["context_window"] is not None else "not set", fmt_window(want_cw)))
     label = "profiles %s" % (", ".join(des["own"]) or "none")
+    hl = _huddle_line(cfg, path)
     if bits:
         _emit("ntk: %s (%s) differs from its profiles: %s. Run /ntk to review."
-              % (key, label, ", ".join(bits)) + lifecycle._caps_hint(cfg, hook), hook)
+              % (key, label, ", ".join(bits)) + lifecycle._caps_hint(cfg, hook) + ("\n" + hl if hl else ""), hook)
     elif not hook:
         print("ntk: %s (%s): ok" % (key, label))
+        if hl:
+            print(hl)
     else:
-        h = lifecycle._caps_hint(cfg, hook)
+        h = (lifecycle._caps_hint(cfg, hook).strip() + ("\n" + hl if hl else "")).strip()
         if h:
-            _emit(h.strip(), hook)
+            _emit(h, hook)
+
+
+def _huddle_line(cfg, path):
+    """Counts only (never post bodies), and '' when the folder has no rooms."""
+    try:
+        from .huddle import service
+        return service.hook_line(cfg, os.path.realpath(path))
+    except Exception:
+        return ""
 
 
 def _emit(msg, hook, plain=None):

@@ -165,6 +165,11 @@ def make_handler(cfg, token):
             try:
                 if u.path == "/":
                     return self._send(200, load_page(token), "text/html")
+                if u.path == "/api/huddle":
+                    if not secrets.compare_digest(self.headers.get("X-Ntk-Token") or "", token):
+                        return self._send(403, '{"error":"bad token"}')
+                    from .huddle import page as huddle_page
+                    return self._send(200, json.dumps(huddle_page.state(cfg)))
                 if u.path == "/api/state":
                     fresh = parse_qs(u.query).get("fresh", ["0"])[0] == "1"
                     with state_lock:
@@ -185,6 +190,18 @@ def make_handler(cfg, token):
                 if not isinstance(body, dict):
                     return self._send(400, '{"error":"bad request"}')
                 msgs = []
+                if u.path == "/api/huddle":  # its own logs and huddle.json, never ntk history/undo
+                    from .huddle import page as huddle_page
+                    from .huddle.policy import Refused
+                    with lock:
+                        try:
+                            rc = huddle_page.act(cfg, body, msgs)
+                        except Refused as e:
+                            return self._send(200, json.dumps({"ok": False, "messages": [str(e)]}))
+                        except (KeyError, ValueError, TypeError):
+                            return self._send(400, '{"error":"bad request"}')
+                    return self._send(200, json.dumps({"ok": rc == 0, "messages": msgs,
+                                                       "huddle": huddle_page.state(cfg)}))
                 with lock:
                     if u.path == "/api/undo":
                         code, payload = handle_undo(cfg, body, msgs)
