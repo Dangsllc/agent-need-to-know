@@ -25,8 +25,10 @@ Code's, and file-only), account_info and the context window
 from .base import Adapter  # noqa: F401
 from .antigravity import AntigravityAdapter
 from .claude_code import ClaudeCodeAdapter
+from .codex import CodexAdapter
+from .huddle import HuddleAdapter
 
-_ADAPTERS = [ClaudeCodeAdapter(), AntigravityAdapter()]
+_ADAPTERS = [ClaudeCodeAdapter(), AntigravityAdapter(), HuddleAdapter(), CodexAdapter()]
 
 
 def registered():

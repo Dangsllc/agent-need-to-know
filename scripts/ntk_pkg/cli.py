@@ -106,6 +106,10 @@ def build_parser():
     u.add_argument("id", nargs="?")
     u.add_argument("--only", action="store_true", help="undo just that change, keeping later ones")
     u.add_argument("--dry-run", action="store_true")
+    from .huddle import cli as huddle_cli
+    huddle_cli.add_parser(sub)
+    sub.add_parser("huddle-mcp", help="the huddle's MCP server (started by Claude Code, not by hand)")
+    sub.add_parser("huddle-claimcheck", help="PreToolUse hook: warn when an edit targets a path another session claimed")
     v = sub.add_parser("serve")
     v.add_argument("--port", type=int, default=8765)
     v.add_argument("--no-open", action="store_true")
@@ -123,6 +127,15 @@ def main(argv=None):
     if args.cmd == "config-path":
         print(config_path())
         return 0
+    if args.cmd == "huddle-claimcheck":
+        try:
+            _claimcheck()
+        except Exception:
+            pass
+        return 0
+    if args.cmd == "huddle-mcp":
+        from .huddle import mcp_server
+        return mcp_server.serve()
     if args.cmd == "check":
         try:
             check_path(args.path or os.getcwd(), args.hook)
@@ -141,6 +154,27 @@ def main(argv=None):
     return rc
 
 
+def _claimcheck():
+    """PreToolUse hook for Edit/Write/NotebookEdit: warns, never blocks. Silent
+    with no huddle, no claims, or no conflict. File-only."""
+    cfg = load_config()
+    if cfg is None:
+        return
+    from .huddle import policy as hpolicy
+    if not os.path.exists(hpolicy.config_path(cfg.data_dir)):
+        return
+    data = json.loads(sys.stdin.read() or "{}")
+    ti = data.get("tool_input") or {}
+    fp = ti.get("file_path") or ti.get("notebook_path")
+    folder = data.get("cwd") or os.getcwd()
+    from .huddle import service
+    hits = service.claim_conflicts(cfg, folder, data.get("session_id"), fp)
+    if hits:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext":
+              "huddle: this file is inside a path another session has claimed (%s). Coordinate in the room "
+              "before editing, or tell the user." % "; ".join(hits[:3])}}))
+
+
 def _warn():
     for w in model.WARNINGS:
         sys.stderr.write("ntk: warning: %s\n" % w)
@@ -148,6 +182,9 @@ def _warn():
 
 def _dispatch(ap, args):
     cfg = need_config()
+    if args.cmd == "huddle":  # its own logs and huddle.json; never part of ntk history/undo
+        from .huddle import cli as huddle_cli
+        return huddle_cli.run(args, cfg)
     if args.cmd not in READ_ONLY and not (args.cmd == "capability" and args.capcmd == "list"):
         model.assert_writable(cfg)
     if args.cmd == "history":
