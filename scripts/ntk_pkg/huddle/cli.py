@@ -136,12 +136,27 @@ def _list(cfg):
     print("Tiers (default %s):" % conf["default_tier"])
     for k, t in sorted(conf["tiers"].items()):
         print("  %-40s %s" % (k, t))
+    _list_seats(cfg, conf)
     pend = _pending(cfg, conf)
     if pend:
         print("Granted by profiles, waiting for your approval:")
         for k, rs in sorted(pend.items()):
             print("  %s: %s   (ntk huddle approve %s <room>)" % (k, ", ".join(rs), k))
     return 0
+
+
+def _list_seats(cfg, conf):
+    """The Antigravity app's seat in each approved folder, or why there is none."""
+    from ..adapters import antigravity_seat as seat
+    if policy.platform(conf, seat.PLATFORM)["rung"] not in policy.DIRECT_RUNGS or not conf["approvals"]:
+        return
+    print("Antigravity seats:")
+    for k in sorted(conf["approvals"]):
+        folder = model.abs_of(cfg, k)
+        why = seat.problem(folder)
+        if not why and not seat.registered(folder):
+            why = "not registered; run `ntk apply`"
+        print("  %-40s %s" % (k, why or "ready (%s)" % seat.seat_name(folder)))
 
 
 def _claims(cfg):

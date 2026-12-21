@@ -13,6 +13,8 @@
   - Nothing changes until you create a room: without `huddle.json` the huddle adapter is not loaded.
   - A PreToolUse hook on file edits warns a session when the file is inside a path another session has claimed. It never blocks.
   - `ntk huddle gate <platform> --path …` lets a dispatcher check a platform's rung and cap before handing it files.
+  - The Antigravity app can join rooms directly once you move its gate to a direct rung. Each approved folder gets its own seat, limited to the Antigravity project that holds only that folder.
+  - Claude Code and Antigravity can talk in the same folder: each keeps its own unread position, and a handoff can name the tool it is for.
 - **Codex CLI placeholder.** `codex:` ids are owned by a do-nothing adapter (still not enforced), with a research note in `docs/codex-research.md`.
 
 - **Context window per project.** The page and the CLI set Claude Code's auto-compact window (`autoCompactWindow`), written to each project's `.claude/settings.local.json`.

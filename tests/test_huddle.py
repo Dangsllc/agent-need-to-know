@@ -367,6 +367,91 @@ class TestPostsAndHumans(HuddleEnv):
         self.assertNotIn("docs/plan.md", line)  # counts only, never bodies
 
 
+class TestTwoToolsInOneFolder(HuddleEnv):
+    """Claude Code and Antigravity in the same folder: separate readers."""
+
+    def setUp(self):
+        HuddleEnv.setUp(self)
+        self.human("platform", name="antigravity", rung="direct-read", note="test")
+        self.human("platform", name="antigravity", rung="direct-probation", note="test")
+        self.claude, self.gem = self.who("fleet"), self.who("fleet", "antigravity", "seat-1")
+
+    def unread(self, who):
+        return next(r for r in service.rooms(self.cfg, who)["rooms"] if r["room"] == "fleet")
+
+    def test_round_trip(self):
+        service.post(self.cfg, self.claude, "fleet", "handoff", "please verify docs/plan.md", to_platform="antigravity")
+        service.read(self.cfg, self.claude, "fleet")  # reading it here must not mark it read there
+        self.assertEqual(self.unread(self.claude)["unread"], 0)
+        r = self.unread(self.gem)
+        self.assertEqual((r["unread"], r["handoffs_for_you"]), (1, 1))
+        got = service.read(self.cfg, self.gem, "fleet")["items"]
+        self.assertEqual((got[0]["to"], got[0]["to_platform"]), ("fleet", "antigravity"))
+        res = service.post(self.cfg, self.gem, "fleet", "status", "docs/plan.md verified")
+        self.assertEqual(res["status"], "held")  # probation
+        self.assertEqual(service.read(self.cfg, self.claude, "fleet")["items"], [])
+        service.human_release(self.cfg, "fleet", int(res["id"].split("#")[1]), via="test")
+        self.assertIn("1 unread in fleet", service.hook_line(self.cfg, self.claude.folder))
+        self.assertEqual([i["from"] for i in service.read(self.cfg, self.claude, "fleet")["items"]],
+                         ["antigravity / fleet"])
+
+    def test_released_post_is_unread_even_after_later_reads(self):
+        n = lambda res: int(res["id"].split("#")[1])
+        bodies = lambda who: [i["body"] for i in service.read(self.cfg, who, "fleet")["items"]]
+        # Gemini's post is held (probation), and Claude reads past it
+        held = service.post(self.cfg, self.gem, "fleet", "status", "from gemini")
+        service.post(self.cfg, self.claude, "fleet", "note", "later")
+        self.assertEqual(bodies(self.claude), ["later"])
+        service.human_release(self.cfg, "fleet", n(held), via="test")
+        self.assertEqual(self.unread(self.claude)["unread"], 1)
+        self.assertIn("1 unread", service.hook_line(self.cfg, self.claude.folder))
+        self.assertEqual(bodies(self.claude), ["from gemini"])
+        self.assertEqual(bodies(self.claude), [])
+        # and the other way: Claude's post is held by the content check
+        held = service.post(self.cfg, self.claude, "fleet", "handoff", "please run `git push`")
+        self.assertEqual(held["status"], "held")
+        service.post(self.cfg, self.claude, "fleet", "note", "last")
+        self.assertIn("last", bodies(self.gem))
+        service.human_release(self.cfg, "fleet", n(held), via="test")
+        self.assertEqual(self.unread(self.gem)["handoffs_for_you"], 1)
+        self.assertEqual(bodies(self.gem), ["please run `git push`"])
+
+    def test_held_claim_becomes_active_on_release(self):
+        c = service.claim(self.cfg, self.gem, "fleet", "fleet/sub")
+        f = os.path.join(self.root, "fleet/sub/x.py")
+        self.assertEqual(service.claim_conflicts(self.cfg, self.claude.folder, "A", f), [])
+        service.human_release(self.cfg, "fleet", int(c["id"].split("#")[1]), via="test")
+        self.assertEqual(len(service.claim_conflicts(self.cfg, self.claude.folder, "A", f)), 1)
+
+    def test_handoff_to_another_tool_is_not_counted(self):
+        service.post(self.cfg, self.who("gtm"), "fleet", "handoff", "for gemini", to="fleet", to_platform="antigravity")
+        line = service.hook_line(self.cfg, self.claude.folder)
+        self.assertIn("1 unread", line)
+        self.assertNotIn("handoff", line)
+        with self.assertRaisesRegex(Refused, "no platform"):
+            service.post(self.cfg, self.claude, "fleet", "handoff", "x", to_platform="gemini-cli")
+        with self.assertRaisesRegex(Refused, "for handoffs"):
+            service.post(self.cfg, self.claude, "fleet", "note", "x", to_platform="antigravity")
+
+    def test_one_tool_cannot_release_the_others_claim(self):
+        c = service.claim(self.cfg, self.claude, "fleet", "fleet/sub")
+        with self.assertRaises(Refused):
+            service.release(self.cfg, self.gem, c["id"])
+        with self.assertRaises(Refused):
+            service.claim(self.cfg, self.gem, "fleet", "fleet/sub")
+        service.release(self.cfg, self.who("fleet", session="later"), c["id"])
+
+    def test_seat_check_runs_on_every_call(self):
+        why = []
+        self.gem.check = lambda: why[0] if why else None
+        service.rooms(self.cfg, self.gem)
+        why.append("exposed")
+        for f in (lambda: service.rooms(self.cfg, self.gem), lambda: service.read(self.cfg, self.gem, "fleet"),
+                  lambda: service.post(self.cfg, self.gem, "fleet", "note", "x")):
+            with self.assertRaisesRegex(Refused, "exposed"):
+                f()
+
+
 class TestStore(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -446,11 +531,30 @@ class TestIdentityAndServer(HuddleEnv):
         moved = mcp_server.identity_from_launch(dict(self.ENV, CLAUDE_PROJECT_DIR=self.root), f, 1, "claude", [])
         self.assertIn("does not match", moved.problem)
         agy = mcp_server.identity_from_launch(dict(self.ENV, NTK_HUDDLE_PLATFORM="antigravity"), f, 1, "agy", [])
-        self.assertIn("not a verified huddle host", agy.problem)
+        self.assertIn("not by the Antigravity app", agy.problem)  # the agy CLI has no seat
+        cdx = mcp_server.identity_from_launch(dict(self.ENV, NTK_HUDDLE_PLATFORM="codex"), f, 1, "codex", [])
+        self.assertIn("not a verified huddle host", cdx.problem)
         none = mcp_server.identity_from_launch({}, f, 1, "claude", [])
         self.assertFalse(none.verified)
         head = mcp_server.identity_from_launch(dict(self.ENV, CLAUDE_CODE_ENTRYPOINT="sdk-cli"), f, 1, "claude", [])
         self.assertEqual(head.session_kind, "headless")
+
+    def test_seat_identity(self):
+        f = os.path.join(self.root, "fleet")
+        env = dict(self.ENV, NTK_HUDDLE_PLATFORM="antigravity", NTK_HUDDLE_FOLDER=f, CLAUDE_PROJECT_DIR="/elsewhere")
+        a = mcp_server.identity_from_launch(env, "/", 1, "language_server", [])
+        self.assertTrue(a.verified)
+        self.assertEqual((a.platform, a.folder, a.session_kind), ("antigravity", f, "app"))
+        self.assertNotEqual(a.session, "abc")  # inherited CLAUDE_* variables don't count
+        self.assertEqual(a.session, mcp_server.identity_from_launch(env, "/", 2, "language_server", []).session)
+        self.assertFalse(mcp_server.identity_from_launch(env, "/", 1, "zsh", []).verified)
+        for bad in ("", "fleet", os.path.join(self.root, "gone")):
+            self.assertFalse(mcp_server.identity_from_launch(dict(env, NTK_HUDDLE_FOLDER=bad), "/", 1,
+                                                             "language_server", []).verified)
+        # a Claude Code server can't be given another folder
+        c = mcp_server.identity_from_launch(dict(self.ENV, NTK_HUDDLE_FOLDER=os.path.join(self.root, "gtm")), f, 1,
+                                            "claude", [])
+        self.assertFalse(c.verified)
 
     def test_add_dir_parsing(self):
         got = mcp_server.add_dirs(["claude", "--add-dir", "/a b/c", "rel", "-p", "x", "--add-dir=/d"], "/w")

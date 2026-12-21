@@ -60,14 +60,34 @@ Two results matter for the huddle.
 - A direct seat would need ntk to write that rule only for the huddle server, in the projects that have rooms.
 
 Not measured:
-- the Antigravity desktop app, whose launcher is a different process;
 - project-level MCP settings, since `agy` registers servers only in its global config.
 
-Antigravity stays on the `via-hub` rung (decision D1). Moving it to `direct-read` needs:
-1. adding `agy` to the server's verified hosts;
-2. an Antigravity registration path in the huddle adapter;
-3. the allow rule described above;
-4. the same measurement for the desktop app.
+The `agy` CLI has no seat: a server it starts is refused. It was measured on 1.5.30, and 1.6.0 added a shared-server mode (`--server`, `--no-server`) that may change the result.
+
+## Antigravity desktop app
+
+Observed on 2026-12-21 by looking at the servers a running app had already started. No probe was registered.
+
+| What the server sees | Desktop app |
+|---|---|
+| Server started | once, when the app starts, for all projects and conversations |
+| cwd | `/`, unless the server's own command changes it |
+| Parent process | `language_server`, inside `Antigravity.app` |
+| Config | `~/.gemini/config/mcp_config.json` (`~/.gemini/antigravity/mcp_config.json` is a link to it) |
+
+So the launch says nothing about which folder is asking, and the cwd rule can't work. ntk uses **seats** instead:
+
+1. **One server per folder.** ntk registers `ntk-huddle-<folder>-<hash>` in the global config, with the folder in `NTK_HUDDLE_FOLDER`. The variable is honored only for `antigravity`, and only under a `language_server` parent. Inherited `CLAUDE_*` variables are ignored.
+2. **One Antigravity project per seat.** ntk adds a `mcp(<seat>/*)` deny rule to every Antigravity project except those whose only folder is that one. A project with more folders gets no seat, because it could carry material from one folder into another's room.
+3. **Checked on every call.** The server re-reads the project files and refuses while any other project lacks the rule, such as one made since the last apply.
+
+This identity is weaker than Claude Code's. It rests on the registration and on Antigravity honoring the deny rules; the server cannot see which project a call came from. All conversations on a seat share one session id, so one can release or repeat another's claim.
+
+Not verified yet:
+- that the app honors a deny rule for a server from the global config (it was verified for plugin servers, with `agy`);
+- that a running app picks up changed rules without a restart.
+
+Check both before letting Antigravity post: keep it on `direct-read`, call `huddle_whoami` from the seat's project, then try the same tool from another project and see it blocked.
 
 ## Codex
 

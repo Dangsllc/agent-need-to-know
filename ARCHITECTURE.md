@@ -21,6 +21,7 @@ scripts/ntk_pkg/
     base.py          Adapter interface (documented)
     claude_code.py   the only module that runs `claude` or touches Claude's files
     antigravity.py   the only module that runs `agy` or touches ~/.gemini (Antigravity)
+    antigravity_seat.py  huddle seats for the Antigravity app: one server per folder plus deny rules elsewhere
     huddle.py        pseudo-adapter for `huddle:` ids (rooms): registers the ntk-huddle MCP server
                      through claude_code's helpers in projects with an approved room
     codex.py         placeholder that owns `codex:` ids; enforces nothing yet
@@ -122,5 +123,5 @@ Rooms are capabilities (`huddle:room:<name>`) owned by the huddle pseudo-adapter
 
 - `huddle.json` holds rooms, tiers, platform gates and approvals. Only `policy.save_config` writes it, and each write appends the file's hash to `huddle/config-log.jsonl`. `policy.load_config` returns a `problem` when the file no longer matches, and every check fails closed on it.
 - Membership is a profile grant intersected with the approvals in `huddle.json`, and the server re-resolves it on every call. The adapter's `apply` only adds or removes the registration. `huddle/registered.json` records which rooms each registration was applied for, and is what `connectors_off` reports.
-- `plan` adds one sync act (item `huddle:ntk-huddle`) when an approval or the host gate changed. Neither shows as profile drift.
+- `plan` adds one sync act (item `huddle:ntk-huddle`) when an approval or the host gate changed. Neither shows as profile drift. A second one (`huddle:antigravity-seat`) keeps the Antigravity app's seat for the folder in step. Rules are written before the registration and removed after it.
 - Agent calls go `mcp_server` → `service` with an `Identity` built once at launch. Human calls go `cli`/`page` → `presence.confirm` → `service.human_*`.

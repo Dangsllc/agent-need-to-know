@@ -14,6 +14,10 @@ the Claude Code adapter's helpers, the only code that runs `claude`.
 Membership itself is checked by the server on every call, so a revoked grant or
 approval takes effect at once; this adapter only adds or removes the
 registration.
+
+The Antigravity desktop app gets a seat per folder on the same two keys, while
+its own gate is on a direct rung (antigravity_seat.py). Its state never shows as
+profile drift; `plan` adds a sync act for it.
 """
 import json
 import os
@@ -21,6 +25,8 @@ import os
 from .. import config
 from ..config import atomic_write, log_change, read_json
 from ..huddle import policy, store
+from . import antigravity as ag
+from . import antigravity_seat as seat
 from . import claude_code as cc
 from .base import Adapter
 
@@ -111,9 +117,9 @@ class HuddleAdapter(Adapter):
         live = policy.live_rooms(conf)
         return {policy.room_id(r) for r in conf["approvals"].get(key, []) if r in live}
 
-    def _host_on(self, state):
+    def _host_on(self, state, platform=policy.HOST):
         conf = state.get("conf") or policy.empty_config()
-        return policy.platform(conf, policy.HOST)["rung"] in policy.DIRECT_RUNGS
+        return policy.platform(conf, platform)["rung"] in policy.DIRECT_RUNGS
 
     def connectors_off(self, state, path):
         if not state or state.get("cfg") is None:
@@ -150,10 +156,18 @@ class HuddleAdapter(Adapter):
         r = conf["rooms"].get(policy.room_of(cid) or "")
         return ("huddle room (%s): %s" % (r["tier"], r["purpose"])) if r else ""
 
-    def _want(self, state, row):
+    def _want_seat(self, state, row):
+        """Should the Antigravity app have a seat for this folder?"""
+        return os.path.isdir(ag.config_dir()) and bool(self._want(state, row, seat.PLATFORM)) and \
+            seat.usable(row["abs"])
+
+    def _seat_in_sync(self, state, row):
+        return not os.path.isdir(ag.config_dir()) or seat.in_sync(row["abs"], self._want_seat(state, row))
+
+    def _want(self, state, row, platform=policy.HOST):
         """Rooms the registration should serve: granted (desired on) and approved,
-        while the host platform's gate allows direct access."""
-        if not self._host_on(state):
+        while the platform's gate allows direct access."""
+        if not self._host_on(state, platform):
             return set()
         approved = self._approved(state, row["abs"])
         return {c["name"] for c in row["connectors"] if not c["desired_off"] and c["name"] in approved}
@@ -182,6 +196,12 @@ class HuddleAdapter(Adapter):
             acts.append({"kind": "connector", "item": "huddle:" + SERVER, "old": "registered" if entry else "none",
                          "new": "registered" if want else "none",
                          "cmd": "%s the %s server" % ("update" if want else "remove", SERVER)})
+        if not self._seat_in_sync(state, row):
+            on = self._want_seat(state, row)
+            acts.append({"kind": "connector", "item": "huddle:antigravity-seat",
+                         "old": "registered" if seat.registered(row["abs"]) else "none",
+                         "new": "registered" if on else "none",
+                         "cmd": "%s the Antigravity huddle seat" % ("update" if on else "remove")})
         return acts
 
     def apply(self, cfg, rel, row, acts, only, ctx, out):
@@ -214,4 +234,18 @@ class HuddleAdapter(Adapter):
                 applied.pop(os.path.realpath(ap), None)
             save_applied(cfg.data_dir, applied)
         state["cj"] = cc.load_claude_json()
+        return self._apply_seat(cfg, rel, row, state, ctx, out) or rc
+
+    def _apply_seat(self, cfg, rel, row, state, ctx, out):
+        if self._want(state, row, seat.PLATFORM) and os.path.isdir(ag.config_dir()) and not seat.usable(row["abs"]):
+            out("no Antigravity huddle seat for %s: make an Antigravity project with only this folder, then apply"
+                % rel)
+        if self._seat_in_sync(state, row):
+            return 0
+        on = self._want_seat(state, row)
+        rc = seat.sync(cfg, row["abs"], on, ctx, out)
+        if rc == 0:
+            log_change(cfg, rel, "huddle:antigravity-seat", "off" if on else "on", "on" if on else "off")
+            out("%s the Antigravity huddle seat for %s (%s); refresh MCP servers in Antigravity to load the change"
+                % ("registered" if on else "removed", rel, seat.seat_name(row["abs"])))
         return rc

@@ -108,7 +108,7 @@ def build_parser():
     u.add_argument("--dry-run", action="store_true")
     from .huddle import cli as huddle_cli
     huddle_cli.add_parser(sub)
-    sub.add_parser("huddle-mcp", help="the huddle's MCP server (started by Claude Code, not by hand)")
+    sub.add_parser("huddle-mcp", help="the huddle's MCP server (started by the agent tool, not by hand)")
     sub.add_parser("huddle-claimcheck", help="PreToolUse hook: warn when an edit targets a path another session claimed")
     v = sub.add_parser("serve")
     v.add_argument("--port", type=int, default=8765)

@@ -30,7 +30,7 @@ class Identity(object):
     """Who is calling, decided at launch (see docs/huddle-identity.md)."""
 
     def __init__(self, platform, folder, session=None, session_kind="interactive", extra_dirs=(), verified=True,
-                 problem=None):
+                 problem=None, check=None):
         self.platform = platform
         self.folder = os.path.realpath(folder)
         self.session = session or ("anon-" + uuid.uuid4().hex[:12])
@@ -38,6 +38,7 @@ class Identity(object):
         self.extra_dirs = list(extra_dirs)
         self.verified = verified
         self.problem = problem
+        self.check = check  # a condition that can change while the server runs: () -> why not, or None
 
     def author(self, ctx, via=None):
         a = {"platform": self.platform, "folder": ctx["key"] if ctx["key"] is not None else self.folder,
@@ -98,6 +99,9 @@ def _gate(cfg, ident, ctx):
     """Refusals that apply to every agent call."""
     if not ident.verified:
         raise Refused("this server could not confirm who launched it (%s); the huddle is off for it" % ident.problem)
+    why = ident.check() if ident.check else None
+    if why:
+        raise Refused("this seat is off: %s" % why)
     if ctx["problem"]:
         raise Refused("the huddle is locked: %s. Ask the user to review it on the ntk page" % ctx["problem"])
     if ctx["key"] is None:
@@ -135,6 +139,10 @@ def room_view(cfg, room, conf=None, include_held=False):
             if act == "release":
                 t["status"] = "live"
                 t["released_by"] = "human"
+                # it appears now, so readers already past its number still get it as unread
+                t["visible_seq"] = r["seq"]
+                if t["kind"] == "claim":
+                    claims[t["seq"]] = t
             elif act == "tombstone":
                 t["status"] = "tombstone"
                 t["body"] = ""
@@ -142,9 +150,9 @@ def room_view(cfg, room, conf=None, include_held=False):
             elif act in ("decided", "rejected"):
                 t["decision"] = {"state": act, "note": r.get("note", ""), "ts": r.get("ts"), "decided_by": "human"}
             continue
-        p = {"seq": r["seq"], "ts": r.get("ts"), "kind": k, "author": r.get("author") or {},
+        p = {"seq": r["seq"], "visible_seq": r["seq"], "ts": r.get("ts"), "kind": k, "author": r.get("author") or {},
              "body": r.get("body", ""), "refs": r.get("refs") or [], "status": r.get("status", "live"),
-             "flags": r.get("flags") or [], "to": r.get("to"), "target": r.get("target"),
+             "flags": r.get("flags") or [], "to": r.get("to"), "to_platform": r.get("to_platform"), "target": r.get("target"),
              "expires": r.get("expires"), "claim_of": r.get("claim_of")}
         if k == "proposal":
             p["decision"] = {"state": "open"}
@@ -169,6 +177,12 @@ def _cursors(cfg):
     return read_json(_cursor_path(cfg), {}) or {}
 
 
+def _reader(ident, ctx):
+    """Whose place in a room is kept: a folder's, separately for each agent tool,
+    so Claude and Gemini working in one folder don't mark each other's posts read."""
+    return "%s:%s" % (ident.platform, ctx["key"])
+
+
 def _set_cursor(cfg, key, room, seq):
     import fcntl
     lock = _cursor_path(cfg) + ".lock"
@@ -182,9 +196,15 @@ def _set_cursor(cfg, key, room, seq):
             atomic_write(_cursor_path(cfg), json.dumps(cur, indent=1) + "\n", mode=0o600)
 
 
-def _not_mine(p, ctx):
-    """Unread counts leave out what this folder wrote itself."""
-    return (p.get("author") or {}).get("folder") != ctx["key"]
+def _not_mine(p, ident, ctx):
+    """Unread counts leave out what this tool wrote from this folder."""
+    a = p.get("author") or {}
+    return (a.get("platform"), a.get("folder")) != (ident.platform, ctx["key"])
+
+
+def _handoff_for(p, ident, ctx):
+    return p["kind"] == "handoff" and p.get("to") in (ctx["key"], ident.folder) and \
+        p.get("to_platform") in (None, ident.platform)
 
 
 def _public(p, room):
@@ -194,7 +214,7 @@ def _public(p, room):
            "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(p["ts"] or 0)),
            "from": "%s / %s%s" % (a.get("platform"), a.get("folder"), (" via " + a["via"]) if a.get("via") else ""),
            "body": p["body"] if p["status"] != "tombstone" else "[removed by the user]"}
-    for k in ("refs", "to", "target", "decision"):
+    for k in ("refs", "to", "to_platform", "target", "decision"):
         if p.get(k):
             out[k] = p[k]
     if p["kind"] == "claim" and p.get("expires"):
@@ -216,24 +236,26 @@ def whoami(cfg, ident):
             "folder": ctx["key"], "session": ident.session, "session_kind": ident.session_kind,
             "session_tier": ctx["tier"], "reachable_folders": len(ctx["folders"]), "rooms": ctx["members"],
             "pending_approval": ctx["pending"], "locked": ctx["problem"],
-            "identity": "verified" if ident.verified else "unverified: %s" % ident.problem}
+            "identity": "verified" if ident.verified else "unverified: %s" % ident.problem,
+            "seat_problem": ident.check() if ident.check else None}
 
 
 def rooms(cfg, ident):
     ctx = context(cfg, ident)
     _gate(cfg, ident, ctx)
-    cur = _cursors(cfg).get(ctx["key"], {})
+    cur = _cursors(cfg).get(_reader(ident, ctx), {})
     out = []
     for n in ctx["members"]:
         r = ctx["rooms"][n]
         rd = policy.can_read(r, ctx["tier"], ctx["platform"])
         po = policy.can_post(r, ctx["tier"], ctx["platform"])
-        unread = None
+        unread = handoffs = None
         if rd is None:
             v = room_view(cfg, n)
-            unread = sum(1 for p in v["posts"] if p["seq"] > (cur.get(n) or 0) and _not_mine(p, ctx))
+            new = [p for p in v["posts"] if p["visible_seq"] > (cur.get(n) or 0) and _not_mine(p, ident, ctx)]
+            unread, handoffs = len(new), sum(1 for p in new if _handoff_for(p, ident, ctx))
         out.append({"room": n, "tier": r["tier"], "purpose": r["purpose"], "read": rd or "yes", "post": po or "yes",
-                    "unread": unread})
+                    "unread": unread, "handoffs_for_you": handoffs})
     return {"rooms": out, "pending_approval": ctx["pending"], "session_tier": ctx["tier"]}
 
 
@@ -246,14 +268,15 @@ def read(cfg, ident, room, since=None, limit=20, include_old=False):
         raise Refused(why)
     v = room_view(cfg, room)
     cutoff = 0 if include_old else time.time() - r["retention_days"] * 86400
-    seen = _cursors(cfg).get(ctx["key"], {}).get(room) or 0
+    seen = _cursors(cfg).get(_reader(ident, ctx), {}).get(room) or 0
     start = seen if since is None else int(since)
-    items = [p for p in v["posts"] if p["seq"] > start and (p["ts"] or 0) >= cutoff]
+    items = sorted((p for p in v["posts"] if p["visible_seq"] > start and (p["ts"] or 0) >= cutoff),
+                   key=lambda p: p["visible_seq"])
     limit = max(1, min(int(limit or 20), READ_LIMIT_MAX))
     page = items[:limit]
     if page:
-        _set_cursor(cfg, ctx["key"], room, page[-1]["seq"])
-    _audit(cfg, "read", ident, ctx, room=room, through=page[-1]["seq"] if page else start)
+        _set_cursor(cfg, _reader(ident, ctx), room, page[-1]["visible_seq"])
+    _audit(cfg, "read", ident, ctx, room=room, through=page[-1]["visible_seq"] if page else start)
     return {"notice": PROVENANCE, "room": room, "tier": r["tier"], "purpose": r["purpose"],
             "items": [_public(p, room) for p in page], "more": len(items) > len(page),
             "active_claims": [_public(c, room) for c in v["claims"]]}
@@ -271,7 +294,7 @@ def _probation_left(cfg, ctx, ident):
     return max(0, plat["probation_limit"] - released)
 
 
-def post(cfg, ident, room, kind, body, refs=None, to=None, via=None, _extra=None):
+def post(cfg, ident, room, kind, body, refs=None, to=None, via=None, to_platform=None, _extra=None):
     ctx = context(cfg, ident)
     _gate(cfg, ident, ctx)
     r = _room(ctx, room)
@@ -288,6 +311,14 @@ def post(cfg, ident, room, kind, body, refs=None, to=None, via=None, _extra=None
             why = policy.can_post_via(r, via, policy.platform(ctx["conf"], via))
     if why:
         raise Refused(why)
+    if to_platform:
+        if kind != "handoff":
+            raise Refused("to_platform is for handoffs")
+        if to_platform not in policy.platforms(ctx["conf"]):
+            raise Refused("no platform %s (one of %s)" % (str(to_platform)[:40],
+                                                          ", ".join(policy.platforms(ctx["conf"]))))
+    if kind == "handoff" and not to:
+        to = ctx["key"]
     body = (body or "").strip()
     limit = policy.POINTER_BODY_MAX if r["tier"] in policy.POINTER_ONLY else policy.BODY_MAX
     if not body:
@@ -306,6 +337,8 @@ def post(cfg, ident, room, kind, body, refs=None, to=None, via=None, _extra=None
            "tier": r["tier"], "status": "held" if held else "live", "flags": held}
     if to:
         rec["to"] = str(to)[:200]
+    if to_platform:
+        rec["to_platform"] = to_platform
     rec.update(_extra or {})
     out = store.append(store.room_path(cfg.data_dir, room), rec)
     _audit(cfg, "post", ident, ctx, room=room, seq=out["seq"], kind=kind, via=via, held=held or None)
@@ -345,8 +378,8 @@ def release(cfg, ident, claim_id, note=""):
     if not c:
         raise Refused("no open claim %s" % claim_id)
     a = c["author"]
-    if a.get("session") != ident.session and a.get("folder") != ctx["key"]:
-        raise Refused("only the session or folder that made a claim can release it; ask in the room")
+    if a.get("session") != ident.session and (a.get("platform"), a.get("folder")) != (ident.platform, ctx["key"]):
+        raise Refused("only the session or folder (same agent tool) that made a claim can release it; ask in the room")
     return post(cfg, ident, room, "release", note or ("released %s" % c["target"]),
                 _extra={"claim_of": int(seq), "target": c["target"]})
 
@@ -517,16 +550,16 @@ def hook_line(cfg, folder):
             return ""
         if problem:
             return "huddle: locked (huddle.json changed outside ntk); the user can review it on the ntk page"
-        cur = _cursors(cfg).get(ctx["key"], {})
+        cur = _cursors(cfg).get(_reader(ident, ctx), {})
         bits, handoffs, claims = [], 0, 0
         for n in ctx["members"]:
             if policy.can_read(ctx["rooms"][n], ctx["tier"], ctx["platform"]):
                 continue
             v = room_view(cfg, n)
-            new = [p for p in v["posts"] if p["seq"] > (cur.get(n) or 0) and _not_mine(p, ctx)]
+            new = [p for p in v["posts"] if p["visible_seq"] > (cur.get(n) or 0) and _not_mine(p, ident, ctx)]
             if new:
                 bits.append("%d unread in %s" % (len(new), n))
-            handoffs += sum(1 for p in new if p["kind"] == "handoff" and p.get("to") in (ctx["key"], folder))
+            handoffs += sum(1 for p in new if _handoff_for(p, ident, ctx))
             claims += len(v["claims"])
         if handoffs:
             bits.append("%d handoff(s) for this folder" % handoffs)

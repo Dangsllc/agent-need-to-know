@@ -43,6 +43,7 @@ NAME = "antigravity"
 RULE_RE = re.compile(r"^mcp\((.+)/\*\)$")
 STAR = "mcp(*)"
 KEEP_BACKUPS = 20
+SEAT_PREFIX = "ntk-huddle-"  # ntk's own huddle servers (antigravity_seat.py): rooms decide them, not profiles
 
 
 # ------------------------------------------------------------------ locations
@@ -123,7 +124,7 @@ def known_servers():
     out = []
     for p in plugin_names():
         out += ["%s_%s" % (p, s) for s in server_names(os.path.join(plugins_dir(), p, "mcp_config.json"))]
-    out += server_names(os.path.join(config_dir(), "mcp_config.json"))
+    out += [s for s in server_names(os.path.join(config_dir(), "mcp_config.json")) if not s.startswith(SEAT_PREFIX)]
     return sorted(set(out))
 
 
