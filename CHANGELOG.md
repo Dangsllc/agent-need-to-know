@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Antigravity native plugin and lifecycle hooks.** Root `plugin.json` and `hooks.json` bring Antigravity (Desktop App and `agy` CLI) into the ntk hook lifecycle (leaving Claude Code's `.claude-plugin/` and `hooks/hooks.json` untouched).
+  - `SessionStart` (`ntk check --hook --format antigravity`) emits Antigravity protojson `injectSteps` with Antigravity MCP drift (via file-only `AntigravityAdapter.read_project`), per-platform huddle counts, and multi-model readiness hints (`CLAUDE.md` without `AGENTS.md`, unwired `skills/`).
+  - `PreToolUse` (`ntk antigravity-pretool`) enforces per-project MCP grants (`call_mcp_tool`), per-project Google CLI plugin grants (`gmail`, `gcalendar`, `gdrive`, `gdocs`, `gsheets`, `gslides` in `run_command`, unwrapping `bash -c`, `sudo`, `timeout`, `xargs`, `eval`, `find -exec`, compound constructs, redirects, comments, and blank lines), returns `ask` when a command cannot be parsed with confidence, blocks direct edits/mutating commands on `profiles.json`, `projects.json`, `huddle.json`, and `huddle/` while allowing read-only commands, and warns (`ask`) on huddle file-claim conflicts.
+  - `AntigravityAdapter.is_self()` keeps `agent-need-to-know` out of global plugin toggling and discovery.
+  - Documented plainly in `SECURITY.md` and `README.md` that the Antigravity gate is a guardrail, not a security boundary.
 - **Huddle (Phase 1).** Rooms where agent sessions coordinate: status, questions, handoffs, claims on paths and branches, and proposals that only you decide.
   - Rooms are granted in profiles (`huddle:room:<name>`) and need your approval per project.
   - Tiers (`public < internal < client < phi`) stop information moving down, and `client` rooms are pointer-only.

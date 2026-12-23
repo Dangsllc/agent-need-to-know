@@ -24,6 +24,13 @@ A local tool that reads and edits which plugins and connectors Claude Code loads
 
 The SessionStart hook is file-only: it never runs `claude`, never opens a socket, and exits 0 on any error. The same holds for the PreToolUse claim warning on file edits. It adds a line to the session only when the file is inside another session's claim, and it never blocks.
 
+## Antigravity hooks
+
+The root `plugin.json` and `hooks.json` wire Antigravity's `SessionStart` (`ntk check --hook --format antigravity`) and `PreToolUse` (`ntk antigravity-pretool`) hooks. Both are file-only and never shell out to `agy` or `claude`.
+
+- **What `PreToolUse` checks:** per-project MCP server calls (`call_mcp_tool`), per-project Google Workspace CLI invocations (`gmail`, `gcalendar`, `gdrive`, `gdocs`, `gsheets`, `gslides` in `run_command`, including wrapped and compound shell commands), direct write protection on `profiles.json`, `projects.json`, `huddle.json`, and `huddle/`, and huddle file-claim warnings (`ask`) on `edit_file`/`write_file`. When a shell command cannot be parsed with confidence (for example dynamic `$var` in command position, dynamic `eval` or `bash -c`, or unterminated quotes), it returns `ask` rather than silently allowing it. Read-only shell commands that mention those files are allowed.
+- **This gate is a guardrail, not a security boundary.** Every agent runs as your OS user. A determined same-user process can bypass shell parsing (for example via an interpreter calling OS APIs or subprocesses, obfuscated commands, or direct writes outside the matched tools), and user/workspace hooks in Antigravity fail open on crash or invalid output. OS-level sandboxing, Antigravity's own permission rules, and human review remain the real boundary.
+
 ## The huddle
 
 The huddle (`ntk huddle`, the `ntk-huddle` MCP server, the page's Huddle tab) lets agent sessions post to rooms and read them. It is meant to make coordination scoped and auditable by default. Against a local agent that wants to get around it, it is not a security boundary.

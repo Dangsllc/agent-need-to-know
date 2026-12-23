@@ -33,6 +33,8 @@ def build_parser():
     c = sub.add_parser("check")
     c.add_argument("path", nargs="?", default=None, help="folder to check (default: the current directory)")
     c.add_argument("--hook", action="store_true")
+    c.add_argument("--format", choices=["claude", "antigravity"], default="claude",
+                   help="hook output format (default: claude)")
     a = sub.add_parser("apply", help="reconcile one project, or --all")
     a.add_argument("relpath", nargs="?")
     a.add_argument("--all", action="store_true")
@@ -110,6 +112,7 @@ def build_parser():
     huddle_cli.add_parser(sub)
     sub.add_parser("huddle-mcp", help="the huddle's MCP server (started by the agent tool, not by hand)")
     sub.add_parser("huddle-claimcheck", help="PreToolUse hook: warn when an edit targets a path another session claimed")
+    sub.add_parser("antigravity-pretool", help="Antigravity PreToolUse hook: enforce project MCP/CLI grants and huddle guards")
     v = sub.add_parser("serve")
     v.add_argument("--port", type=int, default=8765)
     v.add_argument("--no-open", action="store_true")
@@ -136,7 +139,21 @@ def main(argv=None):
     if args.cmd == "huddle-mcp":
         from .huddle import mcp_server
         return mcp_server.serve()
+    if args.cmd == "antigravity-pretool":
+        try:
+            from . import antigravity_hooks
+            print(antigravity_hooks.pretool(sys.stdin.read()))
+        except Exception:
+            print("{}")
+        return 0
     if args.cmd == "check":
+        if args.hook and args.format == "antigravity":
+            try:
+                from . import antigravity_hooks
+                print(antigravity_hooks.session_start(sys.stdin.read()))
+            except Exception:
+                print("{}")
+            return 0
         try:
             check_path(args.path or os.getcwd(), args.hook)
         except Exception:
