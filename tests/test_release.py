@@ -114,12 +114,16 @@ class TestHook(Env):
     def test_hooks_json_uses_only_the_plugin_root_variable(self):
         with open(os.path.join(REPO, "hooks", "hooks.json")) as f:
             h = json.load(f)
-        self.assertEqual(list(h["hooks"]), ["SessionStart"])
-        hook = h["hooks"]["SessionStart"][0]["hooks"][0]
-        self.assertLessEqual(hook["timeout"], 10)
+        self.assertEqual(list(h["hooks"]), ["SessionStart", "PreToolUse"])
         import re
-        self.assertEqual(set(re.findall(r"\$\{?(\w+)", hook["command"])), {"CLAUDE_PLUGIN_ROOT"})
-        self.assertIn("check --hook", hook["command"])
+        for ev in h["hooks"].values():
+            for hook in ev[0]["hooks"]:
+                self.assertLessEqual(hook["timeout"], 10)
+                self.assertEqual(set(re.findall(r"\$\{?(\w+)", hook["command"])), {"CLAUDE_PLUGIN_ROOT"})
+        self.assertIn("check --hook", h["hooks"]["SessionStart"][0]["hooks"][0]["command"])
+        pre = h["hooks"]["PreToolUse"][0]
+        self.assertEqual(pre["matcher"], "Edit|Write|NotebookEdit")  # file edits only, never every tool call
+        self.assertIn("huddle-claimcheck", pre["hooks"][0]["command"])
 
 
 class TestCleanInstall(unittest.TestCase):

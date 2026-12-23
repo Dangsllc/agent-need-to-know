@@ -17,10 +17,24 @@ scripts/ntk_pkg/
   history.py     undo: records the data files before each change, restores them
   server.py      HTTP server for the page: 127.0.0.1, Host check, per-run token, API routes
   cli.py         argparse and subcommand dispatch
+  antigravity_hooks.py  Antigravity SessionStart (protojson) and PreToolUse (MCP/CLI/huddle) hooks
   adapters/
     base.py          Adapter interface (documented)
     claude_code.py   the only module that runs `claude` or touches Claude's files
     antigravity.py   the only module that runs `agy` or touches ~/.gemini (Antigravity)
+    antigravity_seat.py  huddle seats for the Antigravity app: one server per folder plus deny rules elsewhere
+    huddle.py        pseudo-adapter for `huddle:` ids (rooms): registers the ntk-huddle MCP server
+                     through claude_code's helpers in projects with an approved room
+    codex.py         placeholder that owns `codex:` ids; enforces nothing yet
+  huddle/
+    policy.py      tiers, platform gates (trust ladder), membership, huddle.json and its config-log lock
+    store.py       append-only, hash-chained JSONL under flock (rooms, audit, config log)
+    service.py     agent operations (Identity from launch context) and human operations
+    mcp_server.py  stdio MCP server: launch-context identity, six tools, refusals audited
+    flags.py       content checks that hold a post for review
+    presence.py    native confirmation dialog for human-only actions
+    digest.py      daily digest and its metadata-only share file
+    cli.py, page.py   `ntk huddle ...` and the page's Huddle tab
 scripts/console.html           the page (single file, no network resources)
 scripts/check_leaks.py         pre-publish check, also run in CI
 ```
@@ -67,7 +81,8 @@ A row (see `engine.evaluate`) holds desired and actual state per plugin and conn
 
 - Ids: `antigravity:mcp:<internal name>` (a plugin's server is `<plugin>_<server>`, the name Antigravity's permission rules use) and `antigravity:plugin:<name>`.
 - MCP servers are switched off per folder with deny rules `mcp(<name>/*)` in every Antigravity project (`~/.gemini/config/projects/<id>.json`) that lists the folder. Only `permissionGrants.permissionGrants.deny` is written. `data_dir/antigravity-owned.json` records the rules ntk added per project and folder, so ntk removes only its own, and a deny from any folder of a shared project wins. It is not in history: undo re-applies.
-- User-level plugins are global (`agy plugin enable|disable`). Workspace plugins (`.agents/plugins/`) are not handled yet.
+- User-level plugins are global (`agy plugin enable|disable`). Workspace plugins (`.agents/plugins/`) are not handled yet. `is_self` excludes `agent-need-to-know` itself from global toggling, and `read_project` provides file-only MCP state for hooks.
+- Native Antigravity plugin packaging lives at the repo root (`plugin.json` and `hooks.json`): `SessionStart` runs `ntk check --hook --format antigravity` (protojson `injectSteps` with drift, huddle counts, and multi-model readiness hints) and `PreToolUse` runs `ntk antigravity-pretool` (enforcing per-project MCP grants, per-project Google CLI plugin grants, huddle anti-tamper, and huddle file-claim warnings).
 - Only server names are read from `mcp_config.json` files; their values (tokens) are never kept. `NTK_GEMINI_HOME` overrides `~/.gemini`.
 
 ## Adding Codex CLI or another tool
@@ -77,6 +92,8 @@ A row (see `engine.evaluate`) holds desired and actual state per plugin and conn
 3. Set `kinds`, `scopes`, `can_install` and `labels`, and implement `available()`.
 4. Register it in `adapters/__init__.py`. The Fleet then routes its ids to it (see above); `tests/test_routing.py` shows a fake second adapter end to end.
 5. Give it its own state and connectors: the Fleet methods that still read the first adapter only are where P1 work goes.
+
+`adapters/codex.py` is the placeholder for Codex. It owns `codex:` ids with `enforce = False`, so they stay shown-but-not-enforced, and its `plan` and `apply` do nothing. `docs/codex-research.md` covers what the real adapter has to handle, including Codex ignoring project config in untrusted folders.
 
 Profiles stay tool-neutral: a profile may list `a@market` (Claude Code), `Docs` (a connector) and `codex:mcp:github` side by side.
 
@@ -101,3 +118,12 @@ Contract:
 - Greater than 2: `model.assert_writable` makes every mutating command exit 3 without writing; read-only commands warn (stderr, and `warnings` in the state the page shows) and never rewrite the file.
 - Id rule: a bare id (`name@marketplace`, or a plain connector name) is Claude Code; `<tool>:...` (`^[a-z0-9-]+:`) belongs to another tool. Implemented once, in `model.foreign_tool`.
 - Changing a shape in a way an older ntk cannot read means bumping `SCHEMA_VERSION` in `model.py` and adding a migration on read.
+
+## The huddle
+
+Rooms are capabilities (`huddle:room:<name>`) owned by the huddle pseudo-adapter, so profiles grant them through the usual resolve. Everything else is in `huddle/`, and its own files sit in `data_dir`. None of it is in `history.py`: undo can't reopen a terminated platform or erase a post.
+
+- `huddle.json` holds rooms, tiers, platform gates and approvals. Only `policy.save_config` writes it, and each write appends the file's hash to `huddle/config-log.jsonl`. `policy.load_config` returns a `problem` when the file no longer matches, and every check fails closed on it.
+- Membership is a profile grant intersected with the approvals in `huddle.json`, and the server re-resolves it on every call. The adapter's `apply` only adds or removes the registration. `huddle/registered.json` records which rooms each registration was applied for, and is what `connectors_off` reports.
+- `plan` adds one sync act (item `huddle:ntk-huddle`) when an approval or the host gate changed. Neither shows as profile drift. A second one (`huddle:antigravity-seat`) keeps the Antigravity app's seat for the folder in step. Rules are written before the registration and removed after it.
+- Agent calls go `mcp_server` → `service` with an `Identity` built once at launch. Human calls go `cli`/`page` → `presence.confirm` → `service.human_*`.

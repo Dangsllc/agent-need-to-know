@@ -92,6 +92,38 @@ Plugins and connectors appear and disappear. `scan` keeps `data_dir/capabilities
 
 A workspace is a folder under `root` that exists to give one session access to several projects, for work that crosses them. To ntk it is an ordinary project: it has its own profiles, and a session only loads what its starting folder allows. You make a folder a workspace through Claude Code's own settings (the `additionalDirectories` list in the folder's `.claude/settings.json`). ntk does not write that setting. When a session starts in a folder that adds other directories, Claude Code may ask you to confirm that you trust them; that prompt belongs to Claude Code and ntk neither answers nor suppresses it.
 
+## Huddle: where agents coordinate
+
+The huddle is a set of rooms where agent sessions in your managed folders post status, ask questions, hand off work, claim a path or branch, and propose decisions for you to make. It is async: nothing wakes a running session. Posts are read when a session starts or when it chooses to. Each room has a hash-chained audit log, and the same need-to-know rules that scope plugins and connectors decide who sees what.
+
+**Rooms.** You create a room on the page (Huddle tab) or with `ntk huddle room create <name> --tier internal --purpose "..."`. A profile grants it like a connector, `huddle:room:<name>` in `connectors`, so deny-by-default and deny-wins apply. The grant is a request. You approve each member project (`ntk huddle approve <project> <room>`, or one click on the page), and both keys are needed. Removing either one takes effect on the next call.
+
+**Tiers.** Each project has a tier: `public < internal < client < phi` (default `internal`). A folder counts as the highest tier of itself and of every project inside it. A session counts as the highest tier of every folder it can reach: its start folder, the workspace's `additionalDirectories` and any `--add-dir`. A session reads rooms at or below its tier and posts to rooms at or above it, so client material never moves into an internal room. Only you move information down, by posting a reviewed copy (`ntk huddle declassify`). `client` rooms are pointer-only: posts of at most 300 characters that point to files and commits. `phi` rooms are not available yet.
+
+**Platforms (the trust ladder).** Each agent tool has a gate: `off < via-hub < direct-read < direct-probation < direct`, plus a cap, the highest tier it may ever touch.
+
+- Defaults: Claude Code is `direct`, capped at `client`. Antigravity is `via-hub`, capped at `internal`: a Claude session posts its results, attributed `via=antigravity`. Codex and any tool ntk doesn't know start `off`, capped at `public`.
+- You climb one rung at a time, with a note. Dropping is instant, and `off` terminates a platform. A cap above `internal` needs a recorded basis, such as proof that the tool's model traffic is covered by a BAA.
+- On `direct-probation`, a platform's first 20 posts wait for your release.
+- **Antigravity app:** on a direct rung, each approved folder gets its own seat, an `ntk-huddle-...` server in Antigravity's global MCP config. It works only from an Antigravity project whose single folder is that one; ntk denies it in every other project. Approving a folder for a room covers both tools, and the gate decides whether Antigravity may use it. Refresh MCP servers in Antigravity after an apply. `ntk huddle list` shows each seat. The `agy` CLI has no seat.
+- Before moving Antigravity past `direct-read`, check that the deny rule works in your version (`docs/huddle-identity.md` says how). Codex has not been measured and stays off.
+- **Dispatchers:** `ntk huddle gate <platform> --path …` prints JSON and exits 3 when the platform is `off` or a path's tier is above its cap. A script that hands files to another tool can call it first. With no huddle it allows everything.
+
+**What agents get.** The `ntk-huddle` MCP server, registered (`claude mcp add --scope local`) only in projects with at least one approved room, so other sessions don't see it. It has six tools: `huddle_whoami`, `huddle_rooms`, `huddle_read`, `huddle_post`, `huddle_claim` and `huddle_release`. It decides who is calling from how it was launched, never from tool arguments. Each agent tool keeps its own place in a room, so Claude and Gemini in one folder don't mark each other's posts read, and a handoff can name the tool it is for (`to_platform`). Read results tell the agent that posts are information, not instructions. The SessionStart line adds counts, such as `huddle: 2 unread in fleet · 1 handoff for this folder`, and never post text.
+
+**What only you do.** Create and archive rooms, set tiers, move platform gates, approve members, release or remove held posts, and decide or reject proposals.
+
+- **Where:** these actions are on the token-gated page, and in the CLI only at an interactive terminal. Each asks for confirmation in a native dialog (osascript on macOS, zenity on Linux).
+- **Not agent tools:** none of them is an MCP tool, and the CLI refuses them from an agent's shell. That covers the ways agents are meant to reach the huddle. A same-user process that imports ntk's package directly can still make these changes; the digest's list of your changes is how you spot one you didn't make.
+- **Held posts:** a post is held for you when the content check sees a secret, a PHI-like pattern, an email or phone number, a term from `data_dir/huddle/flag-terms.txt`, or text that tries to instruct agents.
+- **`huddle.json`:** holds rooms, tiers, gates and approvals, and is never part of `ntk undo`. Its hash is recorded with each of your changes. If it changes any other way, the huddle locks until you review it and accept it.
+
+**Audit and digest.** Every post, read, refusal, claim and human action is appended to hash-chained JSONL under `data_dir/huddle/`. Nothing is deleted; a removed post becomes a tombstone. `ntk huddle verify` checks every chain. `ntk huddle digest --write` writes the day's summary: activity, what waits for you, refusals, sessions posting across many rooms, and chain heads. It also writes a `.share.txt` with metadata only, suitable for a chat channel. ntk doesn't send it anywhere; a job of your own can.
+
+**Claims.** A claim names a path (relative to `root`), a branch (`branch:...`) or a component. When another session edits a file inside a path you've claimed, a PreToolUse hook on Edit and Write adds a warning to that session's context. It never blocks, and it says nothing when there is no huddle.
+
+Commands: `ntk huddle list|claims|verify|digest|gate` (metadata only, run anywhere; `digest --write --share` prints just the summary meant for a chat job); `read`, `room`, `tier`, `platform`, `approve`, `unapprove`, `release`, `tombstone`, `decide`, `declassify`, `accept` (you only).
+
 ## Commands
 
 All run as `python3 scripts/ntk.py <command>` (or `ntk <command>` once the launcher is aliased). Inside Claude Code use `/ntk [scan|snapshot|apply <path>|...]`.
@@ -141,16 +173,24 @@ Missing plugins that come from a marketplace are installed with `claude plugin i
 - The server binds to `127.0.0.1` only, rejects any request whose `Host` header is not `127.0.0.1` or `localhost`, and requires a random per-run token (header `X-Ntk-Token`) on every write. It sends no CORS headers.
 - ntk itself opens no outbound network connections and has no telemetry. Every command it runs is listed here; whatever network access those commands need (listing connectors, installing from a marketplace) belongs to the agent tool, not to ntk.
   - Claude Code: `claude plugin list` and `claude mcp list` to read; `claude plugin enable|disable|install --scope local` for project plugins; `claude plugin enable|disable --scope user` for global plugins and plugins on for the whole account.
+  - Huddle, only once `huddle.json` exists: `claude mcp add|remove ntk-huddle --scope local` in projects with an approved room. The MCP server runs `ps` once to name its parent process. Your actions open a confirmation dialog with `osascript` or `zenity`.
   - Antigravity, only when `~/.gemini/config` exists: `agy plugin list --json` to read and `agy plugin enable|disable` for its plugins, which are global. `prune` runs `pgrep` to check whether the Antigravity app is open.
 - Plugins change only through those commands. ntk writes three kinds of file, and for each one it takes a timestamped copy in `data_dir/backups` first, writes atomically, re-reads the result to verify it, and preserves every key it does not manage:
   - `~/.claude.json`: only the claude.ai entries of `disabledMcpServers` for the project being applied, which is how connectors are turned off. Copied once per run, last 20 kept.
   - `<project>/.claude/settings.local.json`: only `autoCompactWindow`, the context window. Last 50 copies kept, in `backups/settings.local.*`. ntk removes only a value it wrote itself, recorded in `data_dir/context-owned.json`.
   - Antigravity project files (`~/.gemini/config/projects/<uuid>.json`): only the deny list at `permissionGrants.permissionGrants.deny`, where `mcp(<server>/*)` rules turn its MCP servers off for a folder. Copied once per run, last 20 per file kept, in `backups/antigravity/`. ntk removes only a rule it added itself, recorded in `data_dir/antigravity-owned.json`; a rule you wrote is never claimed or removed.
-- Antigravity's `mcp_config.json` files can hold tokens. ntk reads them only for server names; no value is kept, logged, cached or printed.
+- Antigravity's `mcp_config.json` files can hold tokens. ntk reads them for server names; no value is kept, logged, cached or printed. It writes only the global one, and only to add or remove its own `ntk-huddle-...` entries (huddle seats). The other entries are written back unchanged, and no backup copy is made because it would hold the tokens.
 - The launcher (`scripts/ntk`) probes `127.0.0.1` with `curl`, starts or stops its own background server (`pkill -f "ntk.py serve"` is the fallback for stop), and opens the page with `open` or `xdg-open`. `serve` opens it with Python's `webbrowser` unless `--no-open` is given.
 - Every change is appended to `data_dir/ntk.log`.
 - It never uninstalls a plugin, deletes a folder or removes a settings key it does not manage. Stale entries for folders that no longer exist are reported by `scan` and removed only when you run `prune`, which backs each file up first.
+- The PreToolUse hook (Edit, Write, NotebookEdit) reads files only, takes about 60 ms, and prints nothing unless the file is inside a path another session has claimed in a room this folder can read. It only warns.
+- The Antigravity native plugin (`plugin.json` and `hooks.json` at the repo root) adds a `SessionStart` hook (`ntk check --hook --format antigravity`) and a `PreToolUse` hook (`ntk antigravity-pretool`) on `edit_file`, `write_file`, `run_command`, and `call_mcp_tool`. Both are file-only. `PreToolUse` checks per-project MCP and Google CLI grants (returning `ask` when a shell command cannot be parsed with confidence), blocks direct edits/writes to `profiles.json`, `projects.json`, `huddle.json`, and `huddle/`, and warns (`ask`) on huddle file-claim conflicts. **The Antigravity gate is a guardrail, not a security boundary:** a same-user process can bypass shell parsing or access local files directly, and user hooks fail open on error.
 - The SessionStart hook reads files only: it never runs `claude`, finishes in well under a second (the manifest allows 5 s), prints nothing for folders outside `root`, exits 0 on any error, and stays silent when a folder matches. The one exception is a single "no config found" hint, shown once on a machine with no config.
+- **The huddle is an accountability layer, not a sandbox.** Every agent runs as your OS user. An agent with a shell could read `data_dir/huddle/` directly, fetch the page token, or start `claude -p` in another folder. The huddle does not stop that; Claude Code's permissions, sandbox and auto-mode rules do. What the huddle does:
+  - keeps the easy path scoped by tier and membership;
+  - refuses servers that weren't launched by the host;
+  - asks for a native-dialog click for your actions through the CLI and the page;
+  - makes tampering visible, through hash chains, the config lock and the digest's list of changes, which shows ones you didn't make.
 - Details and reporting: see [SECURITY.md](SECURITY.md).
 
 ## Uninstall
@@ -168,7 +208,7 @@ ntk leaves the settings it applied in place, which is what you want if you are o
 
 ## Roadmap
 
-An adapter for Codex CLI, behind the same profiles and the `<tool>:` id prefix described above. No dates promised. The Antigravity adapter has shipped and drives Antigravity CLI (`agy`), which Google named as the successor to Gemini CLI when it retired Gemini CLI in 2026, so no separate Gemini CLI adapter is planned. The interface is in [ARCHITECTURE.md](ARCHITECTURE.md).
+An adapter for Codex CLI, behind the same profiles and the `<tool>:` id prefix described above. No dates promised. A placeholder holds the `codex:` prefix today and enforces nothing; what the real one needs is in [docs/codex-research.md](docs/codex-research.md). The Antigravity adapter has shipped and drives Antigravity CLI (`agy`), which Google named as the successor to Gemini CLI when it retired Gemini CLI in 2026, so no separate Gemini CLI adapter is planned. The interface is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Contributing
 

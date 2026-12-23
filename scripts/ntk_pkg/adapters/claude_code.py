@@ -51,6 +51,40 @@ def actual_connectors_off(cj, abspath):
     return [norm_conn(x) for x in e.get("disabledMcpServers", []) or [] if x.startswith(PREFIX)]
 
 
+def local_mcp_server(cj, abspath, name):
+    """A local-scope MCP server registered for one project (projects[abs].mcpServers), or None."""
+    e = (cj.get("projects") or {}).get(project_entry_key(cj, abspath)) or {}
+    s = (e.get("mcpServers") or {}).get(name)
+    return s if isinstance(s, dict) else None
+
+
+def mcp_add_local(abspath, name, command, args, envs, out):
+    """`claude mcp add <name> --scope local -e K=V ... -- <command> <args...>` in the project. -> rc."""
+    cmd = ["claude", "mcp", "add", name, "--scope", "local"]
+    for k, v in sorted(envs.items()):
+        cmd += ["-e", "%s=%s" % (k, v)]
+    cmd += ["--", command] + list(args)
+    try:
+        r = run(cmd, abspath, 60)
+    except Exception as e:  # noqa: BLE001
+        out("FAILED claude mcp add %s: %s" % (name, e))
+        return 1
+    if r.returncode != 0:
+        out("FAILED claude mcp add %s: %s" % (name, (r.stderr or r.stdout).strip()[:200]))
+    return r.returncode
+
+
+def mcp_remove_local(abspath, name, out):
+    try:
+        r = run(["claude", "mcp", "remove", name, "--scope", "local"], abspath, 60)
+    except Exception as e:  # noqa: BLE001
+        out("FAILED claude mcp remove %s: %s" % (name, e))
+        return 1
+    if r.returncode != 0:
+        out("FAILED claude mcp remove %s: %s" % (name, (r.stderr or r.stdout).strip()[:200]))
+    return r.returncode
+
+
 def _is_self(pid):
     """ntk manages the others; it is always on and never counts as drift."""
     return str(pid).split("@")[0] in SELF_NAMES

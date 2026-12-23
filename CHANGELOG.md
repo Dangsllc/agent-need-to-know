@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Antigravity native plugin and lifecycle hooks.** Root `plugin.json` and `hooks.json` bring Antigravity (Desktop App and `agy` CLI) into the ntk hook lifecycle (leaving Claude Code's `.claude-plugin/` and `hooks/hooks.json` untouched).
+  - `SessionStart` (`ntk check --hook --format antigravity`) emits Antigravity protojson `injectSteps` with Antigravity MCP drift (via file-only `AntigravityAdapter.read_project`), per-platform huddle counts, and multi-model readiness hints (`CLAUDE.md` without `AGENTS.md`, unwired `skills/`).
+  - `PreToolUse` (`ntk antigravity-pretool`) enforces per-project MCP grants (`call_mcp_tool`), per-project Google CLI plugin grants (`gmail`, `gcalendar`, `gdrive`, `gdocs`, `gsheets`, `gslides` in `run_command`, unwrapping `bash -c`, `sudo`, `timeout`, `xargs`, `eval`, `find -exec`, compound constructs, redirects, comments, and blank lines), returns `ask` when a command cannot be parsed with confidence, blocks direct edits/mutating commands on `profiles.json`, `projects.json`, `huddle.json`, and `huddle/` while allowing read-only commands, and warns (`ask`) on huddle file-claim conflicts.
+  - `AntigravityAdapter.is_self()` keeps `agent-need-to-know` out of global plugin toggling and discovery.
+  - Documented plainly in `SECURITY.md` and `README.md` that the Antigravity gate is a guardrail, not a security boundary.
+- **Huddle (Phase 1).** Rooms where agent sessions coordinate: status, questions, handoffs, claims on paths and branches, and proposals that only you decide.
+  - Rooms are granted in profiles (`huddle:room:<name>`) and need your approval per project.
+  - Tiers (`public < internal < client < phi`) stop information moving down, and `client` rooms are pointer-only.
+  - Each agent tool has a gate on a trust ladder (`off` / `via-hub` / `direct-read` / `direct-probation` / `direct`) with a cap. Antigravity starts as hub-only and Codex as off.
+  - The `ntk-huddle` MCP server is registered only where a room is approved, and identifies the caller from its launch context.
+  - Logs are append-only and hash-chained, and a `huddle.json` changed outside ntk locks the huddle.
+  - A daily digest comes with a metadata-only share file. The page has a Huddle tab, and the CLI has `ntk huddle ...`.
+  - Your actions need a native-dialog click.
+  - Nothing changes until you create a room: without `huddle.json` the huddle adapter is not loaded.
+  - A PreToolUse hook on file edits warns a session when the file is inside a path another session has claimed. It never blocks.
+  - `ntk huddle gate <platform> --path …` lets a dispatcher check a platform's rung and cap before handing it files.
+  - The Antigravity app can join rooms directly once you move its gate to a direct rung. Each approved folder gets its own seat, limited to the Antigravity project that holds only that folder.
+  - Claude Code and Antigravity can talk in the same folder: each keeps its own unread position, and a handoff can name the tool it is for.
+- **Codex CLI placeholder.** `codex:` ids are owned by a do-nothing adapter (still not enforced), with a research note in `docs/codex-research.md`.
+
 - **Context window per project.** The page and the CLI set Claude Code's auto-compact window (`autoCompactWindow`), written to each project's `.claude/settings.local.json`.
   - `default_context_window` in `profiles.json` covers every project, and a project's `context_window` in `projects.json` overrides it. Values are `auto` or 100k to 1M tokens.
   - On the page, a Context window strip sets the default (with a preview of the projects it changes), and a Context column picks a project's own. CLI: `ntk context <path> auto|default|<tokens>` and `ntk context --default auto|off|<tokens>`.

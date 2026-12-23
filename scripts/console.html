@@ -162,6 +162,7 @@ ul.efx{margin:0;padding-left:16px;font-size:12px}
     <button class="tab" id="tab-profiles" role="tab" type="button" aria-selected="false">Profiles</button>
     <button class="tab" id="tab-capabilities" role="tab" type="button" aria-selected="false">Capabilities<span class="tabbadge hide" id="capbadge"></span></button>
     <button class="tab" id="tab-history" role="tab" type="button" aria-selected="false">History</button>
+    <button class="tab" id="tab-huddle" role="tab" type="button" aria-selected="false">Huddle<span class="tabbadge hide" id="hudbadge"></span></button>
   </div>
 </header>
 <main>
@@ -200,11 +201,15 @@ ul.efx{margin:0;padding-left:16px;font-size:12px}
     </details>
   </section>
 </main>
+  <section id="view-huddle" class="hide">
+    <div class="bar"><span class="sub">Where agents coordinate. Rooms are granted in profiles (connectors <code>huddle:room:&lt;name&gt;</code>) and need your approval here. Every change asks you to confirm in a dialog.</span></div>
+    <div id="huddle"></div>
+  </section>
 <script>
 "use strict";
 var BOOT = /*__BOOT__*/null || {token:"",readonly:false,state:null};
 var state = BOOT.state, RO = !!BOOT.readonly;
-function tabFromHash(){ var h = location.hash.slice(1); return ["profiles","capabilities","history"].indexOf(h)>=0 ? h : "projects"; }
+function tabFromHash(){ var h = location.hash.slice(1); return ["profiles","capabilities","history","huddle"].indexOf(h)>=0 ? h : "projects"; }
 var histMenu = null;      // history entry id whose line menu is open
 var tab = tabFromHash();
 var capSel = null;        // {id, sel:{profile:true}}  adopt picker
@@ -498,6 +503,7 @@ function render(){
   document.getElementById("view-profiles").classList.toggle("hide", tab!=="profiles");
   document.getElementById("view-capabilities").classList.toggle("hide", tab!=="capabilities");
   document.getElementById("view-history").classList.toggle("hide", tab!=="history");
+  document.getElementById("view-huddle").classList.toggle("hide", tab!=="huddle");
   var inb = state.inbox || {new:[],gone:[]};
   var nAw = (state.account_wide||[]).filter(function(a){return a.status==="pending";}).length;
   var nInbox = inb.new.length + inb.gone.length + nAw;
@@ -509,7 +515,8 @@ function render(){
     var cl = el("a",null,"Review in Capabilities."); cl.tabIndex=0; cl.setAttribute("role","link");
     cl.addEventListener("click", function(){ setTab("capabilities"); }); cn.appendChild(cl);
   }
-  ["projects","profiles","capabilities","history"].forEach(function(t){ document.getElementById("tab-"+t).setAttribute("aria-selected", String(tab===t)); });
+  ["projects","profiles","capabilities","history","huddle"].forEach(function(t){ document.getElementById("tab-"+t).setAttribute("aria-selected", String(tab===t)); });
+  renderHuddle();
   ["q","sf"].forEach(function(i){ document.getElementById(i).classList.toggle("hide", tab!=="projects"); });
   var o = state.org;
   document.getElementById("th-orgs").textContent = cap1(W("accounts_short"));
@@ -1008,11 +1015,147 @@ function renderCaps(){
   });
 }
 
+// ------------------------------------------------------------------ huddle
+var huddle = null, huddleBusy = false, huddleDrawn = -1, huddleVer = 0;
+async function loadHuddle(){
+  if(RO) return;
+  try{
+    var r = await fetch("/api/huddle", {headers:{"X-Ntk-Token":BOOT.token}}), j = await r.json();
+    if(!r.ok) throw new Error(j.error||("HTTP "+r.status));
+    huddle = j; huddleVer++;
+  }catch(e){ setMsg("Could not load the huddle: "+e.message, true); }
+  render();
+}
+async function hact(body, label){
+  if(RO || huddleBusy) return;
+  huddleBusy = true; setMsg(label+": confirm in the dialog that opened..."); huddleVer++; render();
+  try{
+    var j = await api("/api/huddle", body);
+    if(j.huddle) huddle = j.huddle;
+    setMsg((j.messages||[]).join(" ") || (j.ok ? "Done." : "Failed."), !j.ok);
+  }catch(e){ setMsg(e.message, true); }
+  finally{ huddleBusy = false; huddleVer++; render(); }
+}
+function hinput(ph, w){ var i = el("input"); i.type="text"; i.placeholder=ph; if(w) i.style.width=w; return i; }
+function hselect(opts, cur){ var s = el("select"); opts.forEach(function(o){ var op=el("option",null,o); op.value=o; if(o===cur) op.selected=true; s.appendChild(op); }); return s; }
+function hpost(p, room, tools){
+  var d = el("div","panel"), a = p.author||{};
+  var head = el("div","sub", room+"#"+p.seq+"  \u00b7  "+p.kind+"  \u00b7  "+(a.platform||"?")+" / "+(a.folder||"?")+(a.via?" via "+a.via:"")+"  \u00b7  "+new Date((p.ts||0)*1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"}));
+  d.appendChild(head);
+  if(p.flags && p.flags.length && p.status==="held") d.appendChild(el("div","notice","Held: "+p.flags.join(", ")));
+  var body = el("div",null,p.status==="tombstone" ? "[removed]" : p.body); body.style.whiteSpace="pre-wrap"; body.style.margin="6px 0";
+  d.appendChild(body);
+  if(p.refs && p.refs.length) d.appendChild(el("div","sub","refs: "+p.refs.join(", ")));
+  if(tools) d.appendChild(tools);
+  return d;
+}
+function renderHuddle(){
+  var box = document.getElementById("huddle");
+  var nwait = 0;
+  if(huddle){ huddle.rooms.forEach(function(r){ nwait += r.held.length + r.proposals.length; }); nwait += Object.keys(huddle.pending||{}).length; }
+  var hb = document.getElementById("hudbadge"); hb.textContent = String(nwait); hb.classList.toggle("hide", !nwait);
+  if(tab!=="huddle" || huddleDrawn===huddleVer) return;
+  huddleDrawn = huddleVer; box.textContent = "";
+  if(!huddle){ box.appendChild(el("p","sub","Loading...")); return; }
+  var H = huddle, dis = huddleBusy || RO;
+  if(H.problem){
+    var lk = el("div","notice"); lk.appendChild(document.createTextNode("Locked: "+H.problem+". Agents are refused until you review huddle.json and accept it. "));
+    var ln = hinput("what you checked", "260px"); lk.appendChild(ln);
+    lk.appendChild(btn("Accept as it is","btn sm", function(){ hact({action:"accept", note:ln.value}, "Accepting huddle.json"); }, dis));
+    box.appendChild(lk);
+  }
+  if(!H.dialog) box.appendChild(el("div","notice","This machine has no confirmation dialog, so changes here are refused. Use `ntk huddle ...` at a terminal."));
+  // waiting for you
+  var w = el("div","panel"); w.appendChild(el("h2",null,"Waiting for you"));
+  var any = false;
+  Object.keys(H.pending||{}).sort().forEach(function(proj){
+    H.pending[proj].forEach(function(room){
+      any = true; var row = el("div"); row.appendChild(document.createTextNode(proj+" is granted room "+room+" by its profiles. "));
+      row.appendChild(btn("Approve","btn sm primary", function(){ hact({action:"approve", project:proj, room:room}, "Approving "+proj+" in "+room); }, dis));
+      w.appendChild(row);
+    });
+  });
+  H.rooms.forEach(function(r){
+    r.held.forEach(function(p){
+      any = true; var t = el("div"), note = hinput("note (optional)", "200px");
+      t.appendChild(btn("Release","btn sm primary", function(){ hact({action:"release", room:r.name, seq:p.seq, note:note.value}, "Releasing "+r.name+"#"+p.seq); }, dis));
+      t.appendChild(document.createTextNode(" "));
+      t.appendChild(btn("Remove","btn sm", function(){ hact({action:"tombstone", room:r.name, seq:p.seq, note:note.value}, "Removing "+r.name+"#"+p.seq); }, dis));
+      t.appendChild(document.createTextNode(" ")); t.appendChild(note);
+      w.appendChild(hpost(p, r.name, t));
+    });
+    r.proposals.forEach(function(p){
+      any = true; var t = el("div"), note = hinput("your decision note", "260px");
+      t.appendChild(btn("Decide","btn sm primary", function(){ hact({action:"decided", room:r.name, seq:p.seq, note:note.value}, "Deciding "+r.name+"#"+p.seq); }, dis));
+      t.appendChild(document.createTextNode(" "));
+      t.appendChild(btn("Reject","btn sm", function(){ hact({action:"rejected", room:r.name, seq:p.seq, note:note.value}, "Rejecting "+r.name+"#"+p.seq); }, dis));
+      t.appendChild(document.createTextNode(" ")); t.appendChild(note);
+      w.appendChild(hpost(p, r.name, t));
+    });
+  });
+  if(!any) w.appendChild(el("p","sub","Nothing waiting: no held posts, open proposals or room grants to approve."));
+  box.appendChild(w);
+  // rooms
+  var rp = el("div","panel"); rp.appendChild(el("h2",null,"Rooms"));
+  if(!H.rooms.length) rp.appendChild(el("p","sub","No rooms yet."));
+  H.rooms.forEach(function(r){
+    var d = el("details"); var sm = el("summary",null,r.name+"  ("+r.tier+")  "+(r.archived?"archived":r.members.length+" member(s)")+"  \u00b7  "+r.purpose);
+    d.appendChild(sm);
+    if(!r.log_ok) d.appendChild(el("div","notice","Log check failed: "+r.log_error));
+    var mem = el("div","sub","Members: "); r.members.forEach(function(m){
+      mem.appendChild(document.createTextNode(m+" "));
+      mem.appendChild(btn("remove","btn sm", function(){ hact({action:"unapprove", project:m, room:r.name}, "Removing "+m+" from "+r.name); }, dis));
+      mem.appendChild(document.createTextNode("  "));
+    }); d.appendChild(mem);
+    if(r.claims.length || r.stale_claims.length){
+      var cl = el("div","sub","Claims: "+r.claims.map(function(c){ return c.target+" ("+(c.author||{}).folder+")"; }).concat(r.stale_claims.map(function(c){ return c.target+" EXPIRED"; })).join(", "));
+      d.appendChild(cl);
+    }
+    r.recent.slice().reverse().forEach(function(p){ d.appendChild(hpost(p, r.name)); });
+    if(!r.archived) d.appendChild(btn("Archive room","btn sm", function(){ hact({action:"room-archive", name:r.name}, "Archiving "+r.name); }, dis));
+    rp.appendChild(d);
+  });
+  var cf = el("div"); cf.style.marginTop="8px";
+  var rn = hinput("room name", "160px"), rt = hselect(H.room_tiers, "internal"), rpu = hinput("purpose: what it coordinates", "320px");
+  [rn, rt, rpu].forEach(function(x){ cf.appendChild(x); cf.appendChild(document.createTextNode(" ")); });
+  cf.appendChild(btn("Create room","btn sm", function(){ hact({action:"room-create", name:rn.value.trim(), tier:rt.value, purpose:rpu.value}, "Creating room "+rn.value); }, dis));
+  rp.appendChild(cf); box.appendChild(rp);
+  // platforms
+  var pp = el("div","panel"); pp.appendChild(el("h2",null,"Platforms (trust ladder)"));
+  pp.appendChild(el("p","sub","Climb one rung at a time with a note. Dropping is instant. A cap above internal needs a recorded basis, such as proof of BAA coverage."));
+  Object.keys(H.platforms).forEach(function(n){
+    var p = H.platforms[n], row = el("div"); row.style.margin="4px 0";
+    var rs = hselect(H.rungs, p.rung), ts = hselect(H.tier_names, p.max_tier), bs = hinput("basis", "220px"), ns = hinput("note (why)", "200px");
+    bs.value = p.basis||"";
+    var lab = el("strong",null,n); lab.style.display="inline-block"; lab.style.width="110px"; row.appendChild(lab);
+    [rs, ts, bs, ns].forEach(function(x){ row.appendChild(x); row.appendChild(document.createTextNode(" ")); });
+    row.appendChild(btn("Save","btn sm", function(){
+      var b = {action:"platform", name:n, note:ns.value};
+      if(rs.value!==p.rung) b.rung = rs.value; if(ts.value!==p.max_tier) b.tier = ts.value; if(bs.value!==(p.basis||"")) b.basis = bs.value;
+      hact(b, "Changing "+n);
+    }, dis));
+    if(p.rung!=="off"){ row.appendChild(document.createTextNode(" ")); row.appendChild(btn("Terminate","btn sm", function(){ hact({action:"platform", name:n, rung:"off"}, "Terminating "+n); }, dis)); }
+    pp.appendChild(row);
+  });
+  box.appendChild(pp);
+  // tiers
+  var tp = el("div","panel"); tp.appendChild(el("h2",null,"Project tiers"));
+  tp.appendChild(el("p","sub","Default: "+H.default_tier+". A folder counts as the highest tier of itself, every project inside it, and every folder a session there can reach."));
+  Object.keys(H.tiers).sort().forEach(function(k){ tp.appendChild(el("div",null,k+": "+H.tiers[k])); });
+  var tf = el("div"); tf.style.marginTop="6px";
+  var tps = hselect(H.projects, H.projects[0]), tts = hselect(H.tier_names.concat(["default"]), "client");
+  [tps, tts].forEach(function(x){ tf.appendChild(x); tf.appendChild(document.createTextNode(" ")); });
+  tf.appendChild(btn("Set tier","btn sm", function(){ hact({action:"tier", project:tps.value, tier:tts.value}, "Setting tier of "+tps.value); }, dis));
+  tp.appendChild(tf); box.appendChild(tp);
+}
+
 function setTab(t){ tab = t; try{ history.replaceState(null,"", t==="projects" ? location.pathname+location.search : "#"+t); }catch(e){} render(); }
 document.getElementById("tab-projects").addEventListener("click", function(){ setTab("projects"); });
 document.getElementById("tab-profiles").addEventListener("click", function(){ setTab("profiles"); });
 document.getElementById("tab-capabilities").addEventListener("click", function(){ setTab("capabilities"); });
 document.getElementById("tab-history").addEventListener("click", function(){ setTab("history"); });
+document.getElementById("tab-huddle").addEventListener("click", function(){ setTab("huddle"); loadHuddle(); });
+if(tab==="huddle" && !RO) loadHuddle();
 document.getElementById("newprof-btn").addEventListener("click", function(){ showNewForm = !showNewForm; render(); });
 window.addEventListener("hashchange", function(){ tab = tabFromHash(); render(); });
 document.getElementById("q").addEventListener("input", render);

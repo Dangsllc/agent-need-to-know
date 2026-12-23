@@ -1,0 +1,23 @@
+{
+  "agent-need-to-know": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/ntk.py check --hook --format antigravity",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/ntk.py antigravity-pretool",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
