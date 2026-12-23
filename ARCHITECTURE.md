@@ -17,6 +17,7 @@ scripts/ntk_pkg/
   history.py     undo: records the data files before each change, restores them
   server.py      HTTP server for the page: 127.0.0.1, Host check, per-run token, API routes
   cli.py         argparse and subcommand dispatch
+  antigravity_hooks.py  Antigravity SessionStart (protojson) and PreToolUse (MCP/CLI/huddle) hooks
   adapters/
     base.py          Adapter interface (documented)
     claude_code.py   the only module that runs `claude` or touches Claude's files
@@ -80,7 +81,8 @@ A row (see `engine.evaluate`) holds desired and actual state per plugin and conn
 
 - Ids: `antigravity:mcp:<internal name>` (a plugin's server is `<plugin>_<server>`, the name Antigravity's permission rules use) and `antigravity:plugin:<name>`.
 - MCP servers are switched off per folder with deny rules `mcp(<name>/*)` in every Antigravity project (`~/.gemini/config/projects/<id>.json`) that lists the folder. Only `permissionGrants.permissionGrants.deny` is written. `data_dir/antigravity-owned.json` records the rules ntk added per project and folder, so ntk removes only its own, and a deny from any folder of a shared project wins. It is not in history: undo re-applies.
-- User-level plugins are global (`agy plugin enable|disable`). Workspace plugins (`.agents/plugins/`) are not handled yet.
+- User-level plugins are global (`agy plugin enable|disable`). Workspace plugins (`.agents/plugins/`) are not handled yet. `is_self` excludes `agent-need-to-know` itself from global toggling, and `read_project` provides file-only MCP state for hooks.
+- Native Antigravity plugin packaging lives at the repo root (`plugin.json` and `hooks.json`): `SessionStart` runs `ntk check --hook --format antigravity` (protojson `injectSteps` with drift, huddle counts, and multi-model readiness hints) and `PreToolUse` runs `ntk antigravity-pretool` (enforcing per-project MCP grants, per-project Google CLI plugin grants, huddle anti-tamper, and huddle file-claim warnings).
 - Only server names are read from `mcp_config.json` files; their values (tokens) are never kept. `NTK_GEMINI_HOME` overrides `~/.gemini`.
 
 ## Adding Codex CLI or another tool

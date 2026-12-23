@@ -44,6 +44,15 @@ RULE_RE = re.compile(r"^mcp\((.+)/\*\)$")
 STAR = "mcp(*)"
 KEEP_BACKUPS = 20
 SEAT_PREFIX = "ntk-huddle-"  # ntk's own huddle servers (antigravity_seat.py): rooms decide them, not profiles
+SELF_NAMES = ("agent-need-to-know", "devconsole")
+GOOGLE_CLI_CONNECTORS = {
+    "gmail": "Gmail",
+    "gcalendar": "Google Calendar",
+    "gdrive": "Google Drive",
+    "gdocs": "Google Docs",
+    "gsheets": "Google Sheets",
+    "gslides": "Google Slides",
+}
 
 
 # ------------------------------------------------------------------ locations
@@ -546,6 +555,13 @@ class AntigravityAdapter(Adapter):
     def owns(self, cid):
         return foreign_tool(cid) == NAME
 
+    def is_self(self, pid):
+        return self.owns(pid) and _kind(pid) == "plugin" and pid.split(":", 2)[2] in SELF_NAMES
+
+    def read_project(self, path):
+        st = self.load_state()
+        return {"connectors_off": actual_off(st, path), "plugins_enabled": {}}
+
     def list_available(self, root):
         return sorted(mcp_id(s) for s in known_servers()) if self.available() else []
 
@@ -574,7 +590,7 @@ class AntigravityAdapter(Adapter):
         return fetch_plugin_list(path)
 
     def is_global(self, pid):
-        return self.owns(pid) and _kind(pid) == "plugin"
+        return self.owns(pid) and _kind(pid) == "plugin" and not self.is_self(pid)
 
     def set_global(self, pid, on, out):
         return set_global(pid, on, out)
@@ -599,7 +615,7 @@ class AntigravityAdapter(Adapter):
         seen = {}
         for pl in lists or []:
             for p in pl or []:
-                if self.owns(p["id"]):
+                if self.owns(p["id"]) and not self.is_self(p["id"]):
                     seen.setdefault(p["id"], {"kind": "plugin", "orgs": set()})
         for c in connectors or []:
             if self.owns(c):

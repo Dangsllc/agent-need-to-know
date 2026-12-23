@@ -1,0 +1,11 @@
+{
+  "name": "agent-need-to-know",
+  "displayName": "Agent Need-to-Know",
+  "version": "1.0.0",
+  "description": "Least-privilege control for the plugins, MCP servers, and CLI tools AI agent sessions load across projects.",
+  "author": {
+    "name": "Dangsllc"
+  },
+  "homepage": "https://github.com/Dangsllc/agent-need-to-know",
+  "repository": "https://github.com/Dangsllc/agent-need-to-know"
+}

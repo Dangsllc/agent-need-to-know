@@ -248,12 +248,12 @@ def global_status(cfg, plugin_list=None):
     pl = plugin_list if plugin_list is not None else A().list_plugins(cfg.root)
     if pl is None:
         return None
-    by = {p["id"]: p for p in pl if A().is_global(p["id"])}
+    by = {p["id"]: p for p in pl if A().is_global(p["id"]) and not A().is_self(p["id"])}
     managed = [r for r in projects if os.path.isdir(abs_of(cfg, r))]
     wants = {}
     for r in managed:
         for i in _resolve(profiles, meta["default_profiles"], projects[r], None)["plugins"]:
-            if A().is_global(i):
+            if A().is_global(i) and not A().is_self(i):
                 wants.setdefault(i, []).append(r)
     out = []
     for i in sorted(set(wants) | set(by)):

@@ -508,7 +508,7 @@ def _claim_path(cfg, target):
     return os.path.realpath(p) if os.path.exists(p) else None
 
 
-def claim_conflicts(cfg, folder, session, file_path):
+def claim_conflicts(cfg, folder, session, file_path, platform=policy.HOST):
     """Active claims by other sessions on a path that contains `file_path`, in
     rooms this folder can read. -> ["room#n: <target> by <platform> / <folder>
     until HH:MM"]. File-only; [] on any problem."""
@@ -516,7 +516,7 @@ def claim_conflicts(cfg, folder, session, file_path):
         conf, problem = policy.load_config(cfg.data_dir)
         if problem or not policy.live_rooms(conf) or not file_path:
             return []
-        ident = Identity(policy.HOST, folder, session=session or "hook")
+        ident = Identity(platform, folder, session=session or "hook")
         ctx = context(cfg, ident)
         fp = os.path.realpath(file_path if os.path.isabs(file_path) else os.path.join(folder, file_path))
         out = []
@@ -538,13 +538,13 @@ def claim_conflicts(cfg, folder, session, file_path):
 
 
 # ------------------------------------------------------------- hook summary
-def hook_line(cfg, folder):
+def hook_line(cfg, folder, platform=policy.HOST):
     """One line of counts for the SessionStart hook, or ''. File-only, no bodies."""
     try:
         conf, problem = policy.load_config(cfg.data_dir)
         if not policy.live_rooms(conf):
             return ""
-        ident = Identity(policy.HOST, folder, session="hook")
+        ident = Identity(platform, folder, session="hook")
         ctx = context(cfg, ident)
         if ctx["key"] is None or not (ctx["members"] or ctx["pending"]):
             return ""

@@ -16,5 +16,10 @@ if __name__ == "__main__":
         raise
     except Exception:
         if len(sys.argv) > 1 and sys.argv[1] == "check":
+            if "--format" in sys.argv and "antigravity" in sys.argv:
+                print("{}")
+            sys.exit(0)
+        if len(sys.argv) > 1 and sys.argv[1] == "antigravity-pretool":
+            print("{}")
             sys.exit(0)
         raise
