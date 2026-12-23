@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(REPO, "scripts"))
 ENTRY = os.path.join(REPO, "scripts", "ntk.py")
 
 from ntk_pkg import antigravity_hooks as agh, engine  # noqa: E402
@@ -163,6 +164,106 @@ class PreToolHook(AgEnv):
         # Non-invoking commands are NOT false-blocked
         for safe in ('echo "gmail && gdrive"', "which gmail", "grep gmail README.md", "cat gmail.txt"):
             self.assertEqual(self._call("run_command", {"CommandLine": safe}, [self.other]), {}, safe)
+
+    def test_wrapped_and_compound_commands_denied(self):
+        self.fixture_home()
+        wrapped = [
+            'bash -c "gmail search hi"',
+            "sh -c 'gdrive list'",
+            'zsh -lc "gmail send"',
+            "sudo gmail list",
+            "sudo -u root gmail list",
+            "timeout 10 gmail list",
+            "timeout -k 5 30s gdrive list",
+            "echo a | xargs gmail",
+            "echo a | xargs -I {} -n 1 gmail send {}",
+            'eval "gmail list"',
+            r"find . -name '*.txt' -exec gmail {} \;",
+            "find . -execdir gdrive {} +",
+            "if true; then gmail list; fi",
+            "for x in a b; do gdrive list; done",
+            "{ gmail list; }",
+            "! gmail list",
+            "</dev/null gmail list",
+            "2>/dev/null gmail list",
+            ">out.txt gmail list",
+            "\n\ngmail list",
+            "# comment\ngmail list",
+            "(true)&&gmail list",
+        ]
+        for cmd in wrapped:
+            res = self._call("run_command", {"CommandLine": cmd}, [self.other])
+            self.assertEqual(res.get("decision"), "deny", "expected deny for: %r (got %r)" % (cmd, res))
+
+    def test_uncertain_commands_return_ask_and_safe_var_args_allow(self):
+        self.fixture_home()
+        uncertain = [
+            "$CMD list",
+            "${BIN} list",
+            "c=gmail; $c list",
+            'bash -c "$cmd"',
+            'eval "$cmd"',
+            "echo a | xargs $cmd",
+            "$(echo gmail) list",
+            'echo "unterminated',
+        ]
+        for cmd in uncertain:
+            res = self._call("run_command", {"CommandLine": cmd}, [self.other])
+            self.assertEqual(res.get("decision"), "ask", "expected ask for: %r (got %r)" % (cmd, res))
+
+        # Normal scripts with $var only in argument position are parsed with confidence and allowed
+        for safe in (
+            "for f in a b; do echo $f; done",
+            'if true; then cat "$FILE"; fi',
+            "cat $FILE | head -n 5",
+        ):
+            self.assertEqual(self._call("run_command", {"CommandLine": safe}, [self.other]), {}, safe)
+
+    def test_profiles_and_projects_protected_and_readonly_allowed(self):
+        self.fixture_home()
+        p_prof = os.path.join(self.data, "profiles.json")
+        p_proj = os.path.join(self.data, "projects.json")
+        p_hud = os.path.join(self.data, "huddle.json")
+        p_hdir = os.path.join(self.data, "huddle")
+
+        # Real Antigravity edit_file (Path/Target/Replacement) and write_file (Path/Content/Overwrite)
+        for p in (p_prof, p_proj, p_hud, os.path.join(p_hdir, "r.jsonl")):
+            self.assertEqual(
+                self._call("edit_file", {"Path": p, "Target": "a", "Replacement": "b"}, [self.app]).get("decision"),
+                "deny", p,
+            )
+            self.assertEqual(
+                self._call("write_file", {"Path": p, "Content": "{}", "Overwrite": True}, [self.app]).get("decision"),
+                "deny", p,
+            )
+
+        # Mutating shell commands targeting profiles.json / projects.json / huddle.json -> deny
+        mutating = [
+            "echo {} > " + p_prof,
+            "echo {} >> " + p_proj,
+            "rm " + p_proj,
+            "mv " + p_prof + " /tmp/x",
+            "sed -i '' 's/a/b/' " + p_proj,
+            'python3 -c \'open("%s", "w").write("{}")\'' % p_prof,
+            "echo {} > " + p_hud,
+        ]
+        for cmd in mutating:
+            res = self._call("run_command", {"CommandLine": cmd}, [self.app])
+            self.assertEqual(res.get("decision"), "deny", "expected deny for: %r (got %r)" % (cmd, res))
+
+        # Read-only commands mentioning huddle.json / profiles.json / projects.json -> allow
+        readonly = [
+            "cat " + p_hud,
+            "cat " + p_hud + " 2>/dev/null",
+            "jq . " + p_prof,
+            "grep foo " + p_proj,
+            "ls -la " + p_hdir,
+            'python3 -c \'import json; print(json.load(open("%s")))\'' % p_hud,
+            "ntk huddle list",
+        ]
+        for cmd in readonly:
+            res = self._call("run_command", {"CommandLine": cmd}, [self.app])
+            self.assertEqual(res, {}, "expected allow for read-only cmd: %r (got %r)" % (cmd, res))
 
     def test_huddle_anti_tamper_and_claim_conflict(self):
         self.fixture_home()
